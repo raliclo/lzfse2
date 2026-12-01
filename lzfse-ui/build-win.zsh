@@ -11,12 +11,19 @@
 # 需求 / Requirements:
 #   - Swift for Windows 工具鏈（已驗證 6.3.2，x86_64-windows-msvc）
 #     Swift for Windows toolchain (verified with 6.3.2, x86_64-windows-msvc)
+#     更正 2026-11-25：改由 helper_windows/swift_windows_env.zsh 選用最新安裝的版本，不再依賴繼承的
+#     PATH／SDKROOT；上面的 6.3.2 是當時驗證的版本，不是要求。
+#     CORRECTED 2026-11-25: the newest installed version is picked by helper_windows/swift_windows_env.zsh
+#     instead of the inherited PATH/SDKROOT; 6.3.2 above is what was verified then, not a requirement.
 #   - Visual Studio Build Tools（C++ 工作負載）+ Windows 10/11 SDK
 #     —— WinUIBackend 的 WinRT/WinUI 投影需要。
 #     Visual Studio Build Tools (C++ workload) + Windows 10/11 SDK
 #     — required by WinUIBackend's WinRT/WinUI projection.
 #   - 首次建置會由 SwiftPM 自動拉取 swift-cross-ui 及其相依套件（需網路）。
 #     The first build lets SwiftPM fetch swift-cross-ui and its dependencies (needs network).
+#     更正 2026-11-25：之後每次建置也都需要網路——建置前先 `swift package update`，才會拿到 develop 的最新版。
+#     CORRECTED 2026-11-25: every later build needs the network too: `swift package update` runs first, which is
+#     what brings in develop's latest commit.
 #
 # 本腳本依使用者選擇：將 lzfse-cli 當函式庫 import，
 # 並以 grep -v 移除 lzfse-cli.swift 結尾的 runCLI() 呼叫後一起編入同一個 target。
@@ -33,12 +40,15 @@ script_path="${0:A}"
 # 置於一切之前，尤其是置於把 "$@" 轉交給 `swift build` 之前：若無此分支，`--help`
 # 會被轉交給 SwiftPM，後者會先建立套件骨架並開始建置，之後才輸出任何內容。
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    sed -n '3,24p' "$script_path" | sed 's/^# \{0,1\}//'
+    sed -n '3,31p' "$script_path" | sed 's/^# \{0,1\}//'
     exit 0
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+# 最新安裝的 Swift（PATH／SDKROOT），與 build-cli-win.zsh、release.zsh 相同。
+# The newest installed Swift (PATH/SDKROOT), as build-cli-win.zsh and release.zsh do.
+source "${PROJECT_ROOT}/helper_windows/swift_windows_env.zsh"
 APP_NAME="LZFSE_UI_Win"
 BUILD_DIR="${SCRIPT_DIR}/.win-build"
 TARGET_DIR="${BUILD_DIR}/Sources/${APP_NAME}"
@@ -157,26 +167,86 @@ EOF
 LOG="${BUILD_DIR}/build.log"
 cd "$BUILD_DIR"
 set -o pipefail
+
+# MSVC 14.52's STL refuses any clang before 22 (STL1000), and Swift 6.4.3 still ships clang 21: the clean build
+# of 2026-11-25 stopped in swift-cross-ui's WinUIInterop with "expected Clang 22 or newer". SwiftPM ignores CC, CXX
+# and PATH for C/C++ targets; a --toolset naming Visual Studio's own clang is what changes it. Same fix as
+# swift-cross-ui's testapp/compile.zsh and test_support/vs_clang_toolset.zsh (2026-11-19/24).
+# MSVC 14.52 的 STL 拒絕 22 以前的 clang（STL1000），而 Swift 6.4.3 附的仍是 clang 21：2026-11-25 的乾淨建置停在
+# swift-cross-ui 的 WinUIInterop，訊息為「expected Clang 22 or newer」。SwiftPM 的 C/C++ target 不理會 CC、CXX 與
+# PATH；指向 Visual Studio 自帶 clang 的 --toolset 才改得了。與 swift-cross-ui 的 testapp/compile.zsh 及
+# test_support/vs_clang_toolset.zsh 的修法相同（2026-11-19／24）。
+typeset -a toolset_flags=()
+# sed reads to the end: `| head -n 1` could SIGPIPE clang, which pipefail and set -e turn into a silent exit.
+# sed 會讀到結尾：`| head -n 1` 可能讓 clang 收到 SIGPIPE，在 pipefail 與 set -e 之下就是無聲結束。
+swift_clang_major="$(clang --version | sed -nE '1s/.*clang version ([0-9]+)\..*/\1/p')"
+if [[ -n "$swift_clang_major" ]] && (( swift_clang_major < 22 )); then
+    vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+    vs_root="$(MSYS2_ARG_CONV_EXCL='*' "$vswhere" -latest -products '*' -property installationPath | tr -d '\r' | sed -n 1p)"
+    vs_clang_dir="$(cygpath -u "$vs_root")/VC/Tools/Llvm/x64/bin"
+    vs_clang_major=""
+    if [ -x "$vs_clang_dir/clang.exe" ]; then
+        vs_clang_major="$("$vs_clang_dir/clang.exe" --version | sed -nE '1s/.*clang version ([0-9]+)\..*/\1/p')"
+    fi
+    if [[ -z "$vs_clang_major" ]] || (( vs_clang_major < 22 )); then
+        echo "ERROR: Swift clang ${swift_clang_major} is older than 22 and Visual Studio has no clang 22 in ${vs_clang_dir}; MSVC 14.52 would stop the C++ targets (STL1000)" >&2
+        exit 1
+    fi
+    TOOLSET="${BUILD_DIR}/vs-clang-toolset.json"
+    printf '{\n  "schemaVersion": "1.0",\n  "cCompiler": { "path": "%s" },\n  "cxxCompiler": { "path": "%s" }\n}\n' \
+        "$(cygpath -m "$vs_clang_dir/clang.exe")" "$(cygpath -m "$vs_clang_dir/clang++.exe")" > "$TOOLSET"
+    echo "Swift clang ${swift_clang_major} is older than 22; C/C++ use Visual Studio clang ${vs_clang_major}"
+    toolset_flags=(--toolset "$(cygpath -m "$TOOLSET")")
+fi
+
+# Package.swift asks for branch "develop", but swift build never fetches: it builds the revision pinned in
+# Package.resolved, and with that file deleted it re-resolved the branch from its cached clone in
+# .build/repositories. Measured 2026-11-25: the build kept compiling 6603991 (2026-07-06) while develop was at
+# 56600769. swift package update fetches and moves the pin, so the build really uses develop's head.
+# Package.swift 要的是 "develop" 分支，但 swift build 從不抓取：它建置 Package.resolved 釘住的版本；刪掉該檔後，
+# 它改用 .build/repositories 裡快取的 clone 重新解析分支。2026-11-25 實測：develop 已到 56600769，建置仍一直編
+# 6603991（2026-07-06）。swift package update 會抓取並移動釘選，建置才真的用到 develop 的最新版。
+swift package update 2>&1 | tee "$LOG"
+# The revision taken, for the log. `|| true`: this line only reports; if the file's layout ever changes it prints
+# nothing, and the build itself is unaffected.
+# 採用的 revision，供日誌查閱。`|| true`：這行只負責回報；若檔案格式改變就什麼都不印，建置本身不受影響。
+grep -A6 '"swift-cross-ui"' Package.resolved | grep '"revision"' || true
+
 if [ "$#" -eq 0 ]; then
-    swift build -c release 2>&1 | tee "$LOG"
+    swift build -c release "${toolset_flags[@]}" 2>&1 | tee -a "$LOG"
 else
-    swift build "$@" 2>&1 | tee "$LOG"
+    swift build "$@" "${toolset_flags[@]}" 2>&1 | tee -a "$LOG"
 fi
 
 # 6. 打包 exe + 執行期必要檔案成 zip，複製到 lzfse-ui/
 #    Package the exe with its required runtime files into a zip, copy to lzfse-ui/
-EXE_SRC="${BUILD_DIR}/.build/x86_64-unknown-windows-msvc/release/${APP_NAME}.exe"
+# Swift 6.4's default build system (swiftbuild) writes the product under .build/out/Products/<Config>-windows-x86_64,
+# newest first; the two older paths are the native build system's (6.3.x). Measured 2026-11-25 with Swift 6.4.3.
+# Swift 6.4 的預設建置系統（swiftbuild）把產物寫在 .build/out/Products/<Config>-windows-x86_64，取最新的；後兩個較舊的
+# 路徑屬於 native 建置系統（6.3.x）。2026-11-25 以 Swift 6.4.3 實測。
+exe_candidates=( "${BUILD_DIR}"/.build/out/Products/*-windows-x86_64/"${APP_NAME}.exe"(N.om) )
+EXE_SRC="${exe_candidates[1]:-${BUILD_DIR}/.build/x86_64-unknown-windows-msvc/release/${APP_NAME}.exe}"
 [ -f "$EXE_SRC" ] || EXE_SRC="${BUILD_DIR}/.build/release/${APP_NAME}.exe"
 REL_DIR="$(dirname "$EXE_SRC")"
 
 # 6a. Build the companion CLI so the packaged Equivalent Command can use .\lzfse.exe.
 #     Run helper_windows/compile.bat from its own directory because it expects ../lzfse-cli.swift.
 #     Feed stdin from NUL so the final PAUSE in compile.bat does not block automated packaging.
+#     CORRECTED 2026-11-25: this ran `cmd.exe /d /c "compile.bat < NUL"`, and MSYS rewrote /d and /c into paths (the
+#     same trap the llvm-rc call above records), so cmd started interactively, read EOF and exited without compiling;
+#     the -f check then passed on an lzfse.exe left from 2026-08-15. Conversion is now off for this one call, the bat
+#     is named .\ (bare names are not looked up in the current directory when NoDefaultCurrentDirectoryInExePath is
+#     set), and the old exe is removed first so only a fresh build can pass.
+#     更正 2026-11-25：原本執行 `cmd.exe /d /c "compile.bat < NUL"`，MSYS 把 /d 與 /c 改寫成路徑（與上方 llvm-rc 那處
+#     記錄的陷阱相同），cmd 於是以互動模式啟動、讀到 EOF 就結束，根本沒有編譯；接著 -f 檢查卻因 2026-08-15 留下的
+#     lzfse.exe 而通過。現在只對這一次呼叫關閉轉換、以 .\ 指名 bat（設了 NoDefaultCurrentDirectoryInExePath 時裸名不會
+#     在目前目錄尋找），並先刪除舊的 exe，只有新建出來的才能通過。
 HELPER_DIR="${PROJECT_ROOT}/helper_windows"
 CLI_EXE="${HELPER_DIR}/lzfse.exe"
 echo ""
 echo "Building companion CLI via helper_windows/compile.bat..."
-(cd "$HELPER_DIR" && cmd.exe /d /c "compile.bat < NUL")
+rm -f "$CLI_EXE"
+(cd "$HELPER_DIR" && MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c '.\compile.bat < NUL')
 if [ ! -f "$CLI_EXE" ]; then
     echo "ERROR: helper_windows/compile.bat did not produce ${CLI_EXE}" >&2
     exit 1
@@ -192,11 +262,22 @@ mkdir -p "$STAGE"
 #   - swift-winui_CWinAppSDK.resources/  內含 WindowsAppRuntime Bootstrap DLL，
 #                                        WindowsAppRuntimeInitializer 由此相對路徑載入
 #                                        contains the bootstrap DLL loaded by the initializer
+#     swiftbuild 改名為 .bundle（2026-11-25 實測）。只複製產物旁邊那一份：bootstrapper 先找 .resources 再找 .bundle，
+#     兩份都放會先載入錯的那份（swift-cross-ui 2026-11-06：1.5 的 .resources 讓 2.6.5 的 app 要求錯的 runtime）。
+#     dist/ 每次都重建，所以不會有另一個名字的舊複本。
+#     swiftbuild names it .bundle (measured 2026-11-25). Only the copy beside the product is taken: the bootstrapper
+#     tries .resources before .bundle, so shipping both would load the wrong one (swift-cross-ui, 2026-11-06: a 1.5
+#     .resources made a 2.6.5 app ask for the wrong runtime). dist/ is rebuilt each time, so no stale other name.
 cp "$REL_DIR/${APP_NAME}.exe" "$STAGE/"
 cp "$CLI_EXE" "$STAGE/"
 cp "$ICON_ICO" "$STAGE/"
 cp "$REL_DIR/SwiftJava.dll" "$STAGE/" 2>/dev/null || true
-cp -r "$REL_DIR/swift-winui_CWinAppSDK.resources" "$STAGE/"
+RES_DIR=""
+for d in "$REL_DIR/swift-winui_CWinAppSDK.bundle" "$REL_DIR/swift-winui_CWinAppSDK.resources"; do
+    if [ -d "$d" ]; then RES_DIR="$d"; break; fi
+done
+[ -n "$RES_DIR" ] || { echo "ERROR: no swift-winui_CWinAppSDK.bundle or .resources beside ${EXE_SRC}" >&2; exit 1; }
+cp -r "$RES_DIR" "$STAGE/"
 
 # 輸出到 release/ 子資料夾 / output into the release/ subfolder
 mkdir -p "${SCRIPT_DIR}/release"
@@ -212,7 +293,7 @@ rm -f "$ZIP"
 echo ""
 echo "✓ Build complete!"
 echo "Package:    ${ZIP}"
-echo "  contents: ${APP_NAME}/ { ${APP_NAME}.exe, AppIcon.ico, lzfse.exe, SwiftJava.dll, swift-winui_CWinAppSDK.resources/ }"
+echo "  contents: ${APP_NAME}/ { ${APP_NAME}.exe, AppIcon.ico, lzfse.exe, $(basename "$RES_DIR")/ }"
 echo "Build log:  ${LOG}"
 echo ""
 echo "解壓後執行 ${APP_NAME}/${APP_NAME}.exe 即可測試。"
