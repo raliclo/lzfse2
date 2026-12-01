@@ -109,7 +109,7 @@ struct ContentView: View {
                     Picker("Algorithm", selection: $viewModel.algorithm) {
                         Text("Apple (Standard)").tag(LZFSEAlgorithm.apple)
                         Text("Other3 (Enhanced)").tag(LZFSEAlgorithm.other3)
-                        Text("BVX3 (Maximum Compression)").tag(LZFSEAlgorithm.bvx3)
+                        Text("BVX3 (Custom Format)").tag(LZFSEAlgorithm.bvx3)
                     }
                     .pickerStyle(.radioGroup)
 
@@ -122,8 +122,8 @@ struct ContentView: View {
                             InfoText("Enhanced matching with better compression. Standard LZFSE format.")
                             InfoText("強化比對，更好的壓縮率。標準 LZFSE 格式。")
                         case .bvx3:
-                            InfoText("Maximum compression with custom format. Only this tool can decompress.")
-                            InfoText("最高壓縮率，自訂格式。僅本工具可解壓縮。")
+                            InfoText("Custom format, often but not always the smallest. Only this tool can decompress.")
+                            InfoText("自訂格式，常是但不一定是最小的。僅本工具可解壓縮。")
                                 .foregroundColor(.orange)
                         }
                     }

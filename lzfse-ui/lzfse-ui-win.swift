@@ -276,7 +276,11 @@ private let canCopyToClipboard = true
 
 enum LZFSEAlgorithm: String, CaseIterable {
     case other3 = "Other3 (Enhanced)"
-    case bvx3 = "BVX3 (Maximum Compression)"
+    // 更正 2026-12-01：原為「BVX3 (Maximum Compression)」，但它不一定最小：CI 的測試檔上 bvx3 -optimal 是 103.75 KB，
+    // other3 是 95.79 KB。
+    // CORRECTED 2026-12-01, this said "BVX3 (Maximum Compression)": it is not always the smallest. On CI's test file
+    // bvx3 -optimal gives 103.75 KB and other3 95.79 KB.
+    case bvx3 = "BVX3 (Custom Format)"
 }
 
 // lzfseX 命名慣例的副檔名（與 macOS 版 isLzfseXArchive 相同）
@@ -286,12 +290,55 @@ private let lzfseXSuffixes = [
     ".lzfse.other3", ".lzfse.apple", ".lzfse",
 ]
 
-// 僅用於「等效指令」顯示：依副檔名研判是否為 lzfseX（tar）壓縮包。
+// 僅用於「等效指令」顯示：檔案還讀不到時，依副檔名研判是否為 lzfseX（tar）壓縮包。
 // 實際解碼仍以內容偵測（ustar 魔數）為準。
 // Used only for the "equivalent command" display: guess whether the input is an lzfseX (tar)
-// archive by suffix. Actual decoding still relies on content detection (the ustar magic).
+// archive by suffix while the file cannot be read. Actual decoding still relies on content
+// detection (the ustar magic).
 private func isLzfseXArchive(_ path: String) -> Bool {
     lzfseXSuffixes.contains { path.hasSuffix($0) }
+}
+
+// 壓縮檔解開後是否為 tar，供「等效指令」使用：只解開頭幾個區塊，直到看得到 offset 257 的 "ustar"。單一檔案與資料夾
+// 的副檔名相同，只看副檔名會對單一檔案顯示一條會失敗的 tar 指令。讀不到或不是 LZFSE 時回傳 nil。
+// Whether an archive decodes to a tar, for the "equivalent command": decodes the first blocks only, until "ustar" at
+// offset 257 can be seen. A file and a folder get the same suffix, so going by it showed a tar command that fails for
+// a single file. nil when the file cannot be read or is not LZFSE.
+private func startsWithTar(_ path: String) -> Bool? {
+    guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+    defer { try? handle.close() }   // 唯讀，關閉失敗不影響結果 / read-only: a failed close changes nothing
+    // 一個區塊最多解出 4 MiB；放大一點的上限用來擋住損毀標頭宣稱的大小。
+    // A block decodes to 4 MiB at most; the limit above it stops a size claimed by a corrupt header.
+    let limit = 8 << 20
+    var src = [UInt8]()
+    do {
+        while src.count < limit, let part = try handle.read(upToCount: limit - src.count), !part.isEmpty {
+            src.append(contentsOf: part)
+        }
+    } catch { return nil }
+    let literals = UnsafeMutablePointer<UInt8>.allocate(capacity: LZFSEv1.literalsPerBlockV3 + 8)
+    defer { literals.deallocate() }
+    var out = [UInt8]()
+    var p = 0
+    var decoded = 0
+    while decoded < 262 {
+        guard p + 4 <= src.count else { return nil }
+        let magic = LZFSEv1.get32(src, p)
+        if magic == LZFSEv1.magicEndOfStream { return false }
+        guard p + 8 <= src.count else { return nil }
+        let raw = Int(LZFSEv1.get32(src, p + 4))
+        guard raw <= limit else { return nil }
+        out.append(contentsOf: repeatElement(0, count: raw))
+        let used = out.withUnsafeMutableBufferPointer { buffer -> Int? in
+            guard let dp = buffer.baseAddress else { return nil }
+            return LZFSEv1.decodeOneBlock(
+                src: src, at: p, magic: magic, dp: dp, regionBase: 0, regionEnd: buffer.count,
+                cursor: &decoded, litScratch: literals)
+        }
+        guard let used, used > 0 else { return nil }
+        p += used
+    }
+    return out[257..<262].elementsEqual("ustar".utf8)
 }
 
 // Windows PowerShell 的管線會破壞 binary stdout；顯示可貼上執行的解包指令時，
@@ -339,6 +386,10 @@ struct LZFSEWinApp: App {
     @State var isProcessing: Bool = false
     @State var statusMessage: String = ""
     @State var hasError: Bool = false
+
+    // startsWithTar 的結果，連同它所屬的路徑 / startsWithTar's result, with the path it belongs to
+    @State var detectedPath: String? = nil
+    @State var detectedTar: Bool? = nil
 
     @Environment(\.chooseFile) var chooseFile
     @Environment(\.chooseFileSaveDestination) var chooseFileSaveDestination
@@ -400,16 +451,18 @@ struct LZFSEWinApp: App {
             }
             return "lzfse -encode \(algoFlag) -i \"\(input)\" -o \"\(output)\" -n \(n)"
         } else {
-            // 顯示真實指令；實際執行以內容偵測為準（結果相同）
-            // Show the real command; actual execution uses content detection (same result)
-            if isLzfseXArchive(input) {
+            // 顯示真實指令；與實際執行一樣依內容判斷，尚未偵測時才看副檔名。
+            // 更正 2026-12-01：原本只看副檔名，並宣稱結果相同；單一檔案不同。
+            // Show the real command, by content as the execution does; by suffix only until it has been detected.
+            // CORRECTED 2026-12-01: it went by suffix alone and claimed the same result; for a single file it was not.
+            if (detectedPath == input ? detectedTar : nil) ?? isLzfseXArchive(input) {
                 #if !os(Windows)
                 return "lzfse -decode -i \"\(input)\" -n \(n) -so | tar -xf - -C \"\(output)\""
                 #else
                 return "cmd /d /c \".\\lzfse.exe -decode -i \(cmdInnerQuote(input)) -n \(n) -so | tar -xf - -C \(cmdInnerQuote(output))\""
                 #endif
             }
-            return "lzfse -decode -i \"\(input)\" -o \"\(output)/\(suggestedOutputName())\" -n \(n)"
+            return "lzfse -decode -i \"\(input)\" -o \"\(output)/\(strippedDecodeName(input))\" -n \(n)"
         }
     }
 
@@ -610,6 +663,22 @@ struct LZFSEWinApp: App {
                 .font(.system(size: 12))
         }
         .lzfseCard()
+        // 換輸入、切換模式或處理完畢後重新偵測（同一路徑的內容可能已變）。
+        // Detect again after a new input, a mode switch or a finished run (the same path may hold something else).
+        .onChange(of: "\(isEncode) \(isProcessing) \(inputPath ?? "")", initial: true) { detectArchive() }
+    }
+
+    // 在獨立執行緒讀檔，理由見 process()。 / Reads the file on its own thread; see process() for why.
+    private func detectArchive() {
+        guard !isEncode, !isProcessing, let path = inputPath else { return }
+        Thread {
+            let isTar = startsWithTar(path)
+            Task { @MainActor in
+                guard inputPath == path else { return }   // 期間已換了檔案 / another file was chosen meanwhile
+                detectedPath = path
+                detectedTar = isTar
+            }
+        }.start()
     }
 
     private var statusSection: some View {

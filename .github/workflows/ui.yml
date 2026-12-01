@@ -85,10 +85,12 @@ jobs:
       - name: Point DEVELOPER_DIR at Contents/Developer
         run: |
           case "$DEVELOPER_DIR" in *.app) echo "DEVELOPER_DIR=$DEVELOPER_DIR/Contents/Developer" >> "$GITHUB_ENV" ;; esac
+      # xcrun: the swift.org toolchain's swiftc picks no SDK by itself ("no such module 'Foundation'", run 46579561913).
+      # xcrun：swift.org 工具鏈的 swiftc 不會自己選 SDK（run 46579561913 的「no such module 'Foundation'」）。
       - name: CLI
         run: |
-          swift --version
-          swiftc -O lzfse-cli.swift -o "$RUNNER_TEMP/lzfse"
+          xcrun swiftc --version
+          xcrun swiftc -O lzfse-cli.swift -o "$RUNNER_TEMP/lzfse"
       - name: Screen 1920x1080
         run: |
           brew install displayplacer

@@ -65,7 +65,7 @@ CORRECTED 2026-12-01, this said Windows App SDK 1.5).
 │  Compression Algorithm      │   Output size: 456 KB       │
 │   ○ Apple (Standard)        │   Compression ratio: 30.40% │
 │   ● Other3 (Enhanced)       │   Peak RSS:  …              │
-│   ○ BVX3 (Maximum)          │   Time elapsed: … seconds   │
+│   ○ BVX3 (Custom Format)    │   Time elapsed: … seconds   │
 │   ☐ Optimal3   (Other3)     │   Output: /path/to/file     │
 │   ☐ Lazy2      (BVX3)       │                             │
 │   ☐ Optimal    (BVX3)       │                             │
@@ -169,6 +169,11 @@ run you first dialled in through the UI.
 | BVX3 | `.lzfse` | Slow | Best | This tool only | Maximum compression, private format acceptable |
 | BVX3 + Lazy2 | `.lzfse` | Slower | Better than BVX3 | This tool only; parser flag only affects encode | Size matters more than time |
 | BVX3 + Optimal | `.lzfse` | Slowest | Maximum | This tool only; parser flag only affects encode | Absolute smallest output |
+
+CORRECTED 2026-12-01: the BVX3 rows' "Best", "Maximum" and "Absolute smallest output" are not always true. On the test
+file of `test_ui.zsh` (CI run 46579561913), BVX3 + Optimal wrote 103.75 KB and Other3 95.79 KB.
+更正 2026-12-01：BVX3 各列的「Best」「Maximum」「Absolute smallest output」不一定成立。`test_ui.zsh` 的測試檔
+（CI run 46579561913）上，BVX3 + Optimal 寫出 103.75 KB，Other3 是 95.79 KB。
 
 **Standard** output can be decompressed by Apple tools and by this app.
 **BVX3** output is a private bitstream — only this tool (and `lzfse-cli.swift`)
