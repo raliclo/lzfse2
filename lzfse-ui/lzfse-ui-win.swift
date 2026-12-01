@@ -1,5 +1,15 @@
-//  lzfse-ui-win.swift — SwiftCrossUI 圖形介面（Windows），用於 LZFSE 壓縮/解壓縮工具
-//  lzfse-ui-win.swift — SwiftCrossUI GUI (Windows) for the LZFSE compression tool
+//  lzfse-ui-win.swift — SwiftCrossUI 圖形介面（Windows、macOS、Linux），用於 LZFSE 壓縮/解壓縮工具
+//  lzfse-ui-win.swift — SwiftCrossUI GUI (Windows, macOS, Linux) for the LZFSE compression tool
+//
+//  檔名沿用 Windows 時期；2026-12-01 起同一份原始碼也由 build-cross.zsh 建成 macOS（AppKitBackend）與
+//  Linux（GtkBackend）版，平台差異以 #if 分開。
+//  The file name dates from when this was Windows only; since 2026-12-01 build-cross.zsh builds the same
+//  source for macOS (AppKitBackend) and Linux (GtkBackend), with platform differences under #if.
+//
+//  啟動引數 / Launch arguments: [--input PATH] [--output PATH] [--decompress]
+//    預先填入路徑與模式。動作檔（lzfse-ui/actions/）無法操作系統的開檔對話框，故由此帶入路徑。
+//    Prefill the paths and the mode. An action file (lzfse-ui/actions/) cannot drive the system's
+//    file dialogs, so this is how a test supplies its paths.
 //
 //  設計參考 lzfse-ui/lzfse-ui.swift（macOS / SwiftUI 版）。
 //  Designed after lzfse-ui/lzfse-ui.swift (the macOS / SwiftUI version).
@@ -26,6 +36,9 @@ import DefaultBackend
 #if canImport(WinSDK)
 import WinSDK
 import ucrt
+#endif
+#if os(macOS)
+import class AppKit.NSPasteboard
 #endif
 
 // MARK: - Clipboard (Win32)
@@ -239,9 +252,24 @@ private func installTaskbarIconWhenReady() {
     thread.start()
 }
 #else
+#if os(macOS)
+@MainActor
+private func copyToClipboard(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}
+#else
+// Linux 沒有可用的剪貼簿 API，故不顯示 Copy 按鈕（canCopyToClipboard）。
+// No clipboard API to use on Linux, so the Copy buttons are not shown there (canCopyToClipboard).
 private func copyToClipboard(_ text: String) {}
-private func runHiddenProcess(_ commandLine: String) -> Int32 { -1 }
+#endif
 private func installTaskbarIconWhenReady() {}
+#endif
+
+#if os(Linux)
+private let canCopyToClipboard = false
+#else
+private let canCopyToClipboard = true
 #endif
 
 // MARK: - Models
@@ -317,6 +345,21 @@ struct LZFSEWinApp: App {
 
     init() {
         installTaskbarIconWhenReady()
+        #if !os(Windows)
+        // tar 提早結束時，寫入它的管線會送出 SIGPIPE 而終止整個 app；忽略後改由 write 擲出錯誤。
+        // Writing to a tar that exited early raises SIGPIPE and would end the app; ignored, write throws.
+        signal(SIGPIPE, SIG_IGN)
+        #endif
+        let arguments = CommandLine.arguments
+        func value(after flag: String) -> String? {
+            guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
+            return arguments[i + 1]
+        }
+        if arguments.contains("--decompress") {
+            _operationLabel = State(wrappedValue: "Decompress / 解壓縮")
+        }
+        _inputPath = State(wrappedValue: value(after: "--input"))
+        _outputPath = State(wrappedValue: value(after: "--output"))
     }
 
     // MARK: Derived state
@@ -360,7 +403,11 @@ struct LZFSEWinApp: App {
             // 顯示真實指令；實際執行以內容偵測為準（結果相同）
             // Show the real command; actual execution uses content detection (same result)
             if isLzfseXArchive(input) {
+                #if !os(Windows)
+                return "lzfse -decode -i \"\(input)\" -n \(n) -so | tar -xf - -C \"\(output)\""
+                #else
                 return "cmd /d /c \".\\lzfse.exe -decode -i \(cmdInnerQuote(input)) -n \(n) -so | tar -xf - -C \(cmdInnerQuote(output))\""
+                #endif
             }
             return "lzfse -decode -i \"\(input)\" -o \"\(output)/\(suggestedOutputName())\" -n \(n)"
         }
@@ -415,7 +462,7 @@ struct LZFSEWinApp: App {
             Text("🗜️ LZFSE Compression Tool")
                 .font(.system(size: 22))
                 .foregroundColor(lzfseAccent)
-            Text("位元相容 LZFSE 壓縮工具（Windows / SwiftCrossUI）")
+            Text("位元相容 LZFSE 壓縮工具（SwiftCrossUI）")
                 .foregroundColor(.gray)
         }
         .padding()
@@ -550,7 +597,9 @@ struct LZFSEWinApp: App {
                 Text("Equivalent Command / 等效指令")
                     .font(.system(size: 15))
                     .foregroundColor(lzfseAccent)
-                Button("Copy / 複製") { copyToClipboard(equivalentCommand) }
+                if canCopyToClipboard {
+                    Button("Copy / 複製") { copyToClipboard(equivalentCommand) }
+                }
             }
             // 用 TextField（對應 WinUI TextBox，等同 HTML input）呈現，使文字可被選取與複製；
             // SwiftCrossUI 的 Text 無法選取。讀取用 binding（setter 為 no-op → 顯示永遠是計算值）。
@@ -571,7 +620,9 @@ struct LZFSEWinApp: App {
                 if !statusMessage.isEmpty {
                     // WinUI TextBox 的 Ctrl+C 未接上，故用 Win32 剪貼簿按鈕確保可複製
                     // The WinUI TextBox's Ctrl+C isn't wired up, so a Win32 clipboard button ensures copy
-                    Button("Copy / 複製") { copyToClipboard(statusMessage) }
+                    if canCopyToClipboard {
+                        Button("Copy / 複製") { copyToClipboard(statusMessage) }
+                    }
                     Button("Clear / 清除") { statusMessage = ""; hasError = false }
                 }
             }
@@ -749,13 +800,18 @@ enum LZFSEUIError: LocalizedError {
         case .decodeFailed: return "Decode failed (corrupt or truncated stream) / 解碼失敗（串流損毀或不完整）"
         case .encodeFailed: return "Encode failed / 編碼失敗"
         case .tarFailed(let detail): return "tar process failed / tar 程序失敗: \(detail)"
-        case .tarNotFound: return "tar.exe not found (Windows 10 1803+ required) / 找不到 tar.exe（需 Windows 10 1803+）"
+        case .tarNotFound: return "tar not found at \(systemTarURL.path) (Windows 10 1803+ has it) / 找不到 \(systemTarURL.path)（Windows 10 1803 起內建）"
         }
     }
 }
 
-// Windows 內建 bsdtar 路徑 / Built-in bsdtar path on Windows
-private let windowsTarURL = URL(fileURLWithPath: "C:/Windows/System32/tar.exe")
+// 系統內建的 tar：Windows 為 bsdtar，macOS 為 bsdtar，Linux 為 GNU tar。
+// The system's own tar: bsdtar on Windows and macOS, GNU tar on Linux.
+#if os(Windows)
+private let systemTarURL = URL(fileURLWithPath: "C:/Windows/System32/tar.exe")
+#else
+private let systemTarURL = URL(fileURLWithPath: "/usr/bin/tar")
+#endif
 
 // 回傳值：解碼時為診斷說明（解出項目/警告），編碼時為 nil。
 // Returns: a diagnostic note for decode (items extracted/warnings); nil for encode.
@@ -774,9 +830,48 @@ private func lzfsePerform(
     } else {
         // 解碼：輸出一律為資料夾，內容偵測決定 tar 解包或單檔輸出
         // Decode: output is always a folder; content detection decides tar-extract vs single-file
+        #if os(Windows)
+        // 更正 2026-12-01：原本一律走 tar 管線，所以本 UI 壓縮的單一檔案無法由本 UI 解回。先看解碼後的前 262 bytes
+        // 是否為 tar，不是就寫成單一檔案。
+        // CORRECTED 2026-12-01: everything went through the tar pipeline, so a single file compressed by this UI
+        // could not be decompressed by it. Look at the first 262 decoded bytes; if it is not a tar, write one file.
+        guard try windowsDecodesToTar(input: input) else {
+            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+            let name = strippedDecodeName(input)
+            try lzfseFileOperation(
+                input: input, output: (output as NSString).appendingPathComponent(name), encode: false,
+                bvx3: false, lazy2: false, optimal: false, optimal3: false, parallel: parallel)
+            return "Wrote single file: \(name)"
+        }
         return try lzfseDecodeViaEquivalentCommand(input: input, outputFolder: output, parallel: parallel)
+        #else
+        return try lzfseDecodeAuto(input: input, outputFolder: output, parallel: parallel)
+        #endif
     }
 }
+
+#if os(Windows)
+// 以隨附的 lzfse.exe 解出開頭，看是否為 tar（offset 257 的 "ustar"），看完即終止它。
+// Decode the start with the packaged lzfse.exe and look for tar's "ustar" at offset 257, then stop it.
+private func windowsDecodesToTar(input: String) throws -> Bool {
+    let cli = appExecutableFolder().appendingPathComponent("lzfse.exe").path
+    guard FileManager.default.fileExists(atPath: cli),
+          let launch = spawnHiddenProcessCapturingStdout(
+            executable: cli, arguments: ["-decode", "-i", input, "-so"],
+            workingDirectory: appExecutableFolder().path)
+    else { throw LZFSEUIError.tarFailed("missing packaged lzfse.exe next to LZFSE_UI_Win.exe: \(cli)") }
+    defer {
+        TerminateProcess(launch.process, 1)
+        CloseHandle(launch.thread)
+        CloseHandle(launch.process)
+    }
+    var head = Data()
+    while head.count < 262, let part = try launch.stdout.read(upToCount: 262 - head.count), !part.isEmpty {
+        head.append(part)
+    }
+    return head.count >= 262 && head[257..<262].elementsEqual("ustar".utf8)
+}
+#endif
 
 private func appExecutableFolder() -> URL {
     if let exe = Bundle.main.executableURL {
@@ -790,10 +885,11 @@ private func cmdArgQuote(_ s: String) -> String {
     "\"\(s.replacingOccurrences(of: "\"", with: "\"\""))\""
 }
 
+#if os(Windows)
 @discardableResult
 private func lzfseDecodeViaEquivalentCommand(input: String, outputFolder: String, parallel: Int) throws -> String {
     try FileManager.default.createDirectory(atPath: outputFolder, withIntermediateDirectories: true)
-    guard FileManager.default.fileExists(atPath: windowsTarURL.path) else { throw LZFSEUIError.tarNotFound }
+    guard FileManager.default.fileExists(atPath: systemTarURL.path) else { throw LZFSEUIError.tarNotFound }
 
     let appDir = appExecutableFolder()
     let cliPath = appDir.appendingPathComponent("lzfse.exe").path
@@ -854,6 +950,7 @@ private func lzfseDecodeViaEquivalentCommand(input: String, outputFolder: String
     if !detail.isEmpty { note += "\n[command output]\n\(detail)" }
     return note
 }
+#endif
 
 private func lzfseFileOperation(
     input: String, output: String, encode: Bool,
@@ -903,7 +1000,7 @@ private func lzfseFolderEncode(
     input: String, output: String,
     bvx3: Bool, lazy2: Bool, optimal: Bool, optimal3: Bool, parallel: Int
 ) throws {
-    guard FileManager.default.fileExists(atPath: windowsTarURL.path) else { throw LZFSEUIError.tarNotFound }
+    guard FileManager.default.fileExists(atPath: systemTarURL.path) else { throw LZFSEUIError.tarNotFound }
     let url = URL(fileURLWithPath: input)
     let parent = url.deletingLastPathComponent().path
     let name = url.lastPathComponent
@@ -914,7 +1011,7 @@ private func lzfseFolderEncode(
     // Launch tar with CREATE_NO_WINDOW; Foundation's Process.run() doesn't pass this flag on
     // Windows, which flashes a console window during compression.
     guard let launch = spawnHiddenProcessCapturingStdout(
-        executable: windowsTarURL.path, arguments: ["-cf", "-", name], workingDirectory: parent
+        executable: systemTarURL.path, arguments: ["-cf", "-", name], workingDirectory: parent
     ) else {
         throw LZFSEUIError.tarFailed("failed to launch tar.exe")
     }
@@ -941,7 +1038,7 @@ private func lzfseFolderEncode(
     guard code == 0 else { throw LZFSEUIError.encodeFailed }
 #else
     let tar = Process()
-    tar.executableURL = windowsTarURL
+    tar.executableURL = systemTarURL
     tar.currentDirectoryURL = URL(fileURLWithPath: parent)
     tar.arguments = ["-cf", "-", name]
     let pipe = Pipe()
@@ -1013,7 +1110,7 @@ private func lzfseDecodeAuto(input: String, outputFolder: String, parallel: Int)
     }
 
     if isTar {
-        guard FileManager.default.fileExists(atPath: windowsTarURL.path) else {
+        guard FileManager.default.fileExists(atPath: systemTarURL.path) else {
             try? decodeRead.close()
             decodeDone.wait()
             throw LZFSEUIError.tarNotFound
@@ -1022,7 +1119,7 @@ private func lzfseDecodeAuto(input: String, outputFolder: String, parallel: Int)
         let tarIn = Pipe()
         let tarErr = Pipe()
         let tar = Process()
-        tar.executableURL = windowsTarURL
+        tar.executableURL = systemTarURL
         // -m：不還原 mtime；macOS 來源 tar 在 Windows 解壓常因無法套用權限/xattr 而回 exit 1（警告）
         // -m: don't restore mtime; macOS-origin tars often warn on Windows (perms/xattr can't apply).
         tar.arguments = ["-x", "-m", "-f", "-", "-C", outputFolder]

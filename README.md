@@ -101,7 +101,7 @@ cd lzfse-ui
 
 The current focus of Windows UI/build:
 
-- `build-win.zsh` will first build the SwiftCrossUI app, then execute `helper_windows/compile.bat` to obtain the latest `lzfse.exe` and package it into `LZFSE_UI_Win.zip`.
+- `build-win.zsh` will first build the SwiftCrossUI app, then compile the latest `lzfse.exe` into `lzfse-ui/.win-build/` and package it into `LZFSE_UI_Win.zip`.
 - SwiftCrossUI dependency currently uses the `develop` branch with `https://github.com/raliclo/swift-cross-ui.git` to obtain the new folder selection API.
 - The folder selection for the Windows version has been changed to SwiftCrossUI `chooseFile(... allowSelectingFiles: false, allowSelectingDirectories: true)`, which is handled by `FolderPicker` from WinUIBackend; the custom `SHBrowseForFolderW` helper is no longer used.
 - The UI provides `Optimal3 / Optimal parsing` ( `-algo other3 -optimal3`), BVX3 Lazy2 / Optimal, Equivalent Command, and packaged `.\lzfse.exe` unpacking commands.
@@ -117,7 +117,7 @@ cd helper_windows
 # → helper_windows/release/lzfse-cli.zip
 ```
 
-**Execution requirements:** The GUI requires the installation of **Windows App SDK 1.5 runtime (including the DDLM package)**; otherwise, it will not start (exit 132). For details on DDLM installation, features, and troubleshooting, see [lzfse-ui/README-UI-Win.md](lzfse-ui/README-UI-Win.md).
+**Execution requirements:** The GUI requires the installation of the **Windows App Runtime 2.6 (including the DDLM package)**; otherwise, it will not start (corrected 2026-12-01: this said 1.5, which applies to builds before 2026-11-05). For details on DDLM installation, features, and troubleshooting, see [lzfse-ui/README-UI-Win.md](lzfse-ui/README-UI-Win.md).
 
 ## Usage
 

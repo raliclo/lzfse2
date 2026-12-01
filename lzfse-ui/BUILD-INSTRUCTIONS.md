@@ -262,8 +262,9 @@ cd lzfse-ui
 It shares the same engine and the same `runCLI()` strip (`build-win.zsh:98`),
 but its toolchain and runtime requirements are entirely its own — a Swift for
 Windows toolchain, Visual Studio Build Tools with the C++ workload and a Windows
-SDK, and at runtime the **Windows App Runtime 1.5 including the DDLM package**,
-whose absence crashes the app at launch.
+SDK, and at runtime the **Windows App Runtime 2.6 including the DDLM package**,
+without which the app does not start (CORRECTED 2026-12-01: this said 1.5, which
+held for swift-winui before 2026-11-05).
 
 **See `README-UI-Win.md`** for the toolchain setup, the runtime and DDLM
 requirements, and Windows-specific troubleshooting. That document is the
@@ -306,7 +307,7 @@ three procedures.
 | Missing framework at link time | Only `-framework SwiftUI` is required. `UniformTypeIdentifiers` is not used |
 | Builds, then crashes at launch | Check the debug area (⌘⇧Y). Usually a second `@main` or a resource path that does not exist |
 | App shows the default icon | Confirm `AppIcon.icns` is in `Contents/Resources` and `CFBundleIconFile` is `AppIcon` |
-| Windows: exit 132 / SIGILL at launch | Windows App Runtime 1.5 DDLM package missing. See `README-UI-Win.md` |
+| Windows: does not start, or asks for the Windows App Runtime | Windows App Runtime 2.6 (with its DDLM package) missing. See `README-UI-Win.md`. Builds from before 2026-11-05 need 1.5 instead and crash with exit 132 / SIGILL without its DDLM |
 
 ---
 

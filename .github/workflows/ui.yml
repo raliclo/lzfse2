@@ -1,0 +1,196 @@
+# The GUI (lzfse-ui): build it, drive it with lzfse-ui/actions, and package it, on Windows, macOS and Linux.
+# GUI（lzfse-ui）：在 Windows、macOS 與 Linux 上建置、以 lzfse-ui/actions 操作測試，並打包。
+#
+# Each job builds twice: a test build (SCUI_DEBUG=1, which compiles -actionfile in) for test_ui.zsh, then the release
+# build that is packaged. A shipped app must not be able to synthesise input, so the two are never the same binary.
+# 每個 job 建置兩次：測試建置（SCUI_DEBUG=1，編入 -actionfile）給 test_ui.zsh 用，再做會被打包的 release 建置。出貨的 app
+# 不得能合成輸入，所以兩者絕不是同一個執行檔。
+#
+# The runners, Swift setup, screen setup and Windows App Runtime steps are those of raliclo/swift-cross-ui's ci.yml,
+# where each was measured. x86_64 Windows and Linux, arm64 macOS only: macOS 27, which swift-cross-ui needs, has no
+# Intel Macs; Windows and Linux arm64 have not been tried.
+# runner、Swift、螢幕與 Windows App Runtime 的步驟取自 raliclo/swift-cross-ui 的 ci.yml，在那裡逐一量測過。目前只有
+# x86_64 的 Windows 與 Linux、arm64 的 macOS：swift-cross-ui 需要的 macOS 27 沒有 Intel Mac；Windows 與 Linux 的 arm64
+# 尚未試過。
+#
+# As release.yml: this only builds. publish.zsh downloads the artifacts of a tag's run and puts them on the release.
+# 與 release.yml 相同：這裡只負責建置。publish.zsh 下載 tag 那次執行的 artifact，放上 release。
+name: UI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*.*.*"]
+    # Path filters are not applied to tag pushes. / 路徑過濾不套用在 tag 推送上。
+    paths: ["lzfse-cli.swift", "VERSION", "lzfse-ui/**", "!lzfse-ui/**.md", "!lzfse-ui/lzfse-ui.swift",
+            "helper_windows/swift_windows_env.zsh", ".github/workflows/ui.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SWIFT_VERSION: "6.4.3"
+  # A screenshot after each action file, uploaded with the logs (ui-logs-*). / 每個動作檔之後拍一張，與日誌一起上傳。
+  LZFSE_UI_SHOTS: "1"
+
+jobs:
+  linux:
+    name: ui linux-x86_64
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: SwiftyLab/setup-swift@v1
+        with:
+          swift-version: ${{ env.SWIFT_VERSION }}
+      - name: GTK, a virtual X display and xdotool / GTK、虛擬 X 顯示器與 xdotool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev clang zsh zstd xvfb xdotool openbox imagemagick \
+            fonts-noto-cjk fonts-noto-color-emoji
+          swift --version
+      - name: CLI
+        run: swiftc -O lzfse-cli.swift -o "$RUNNER_TEMP/lzfse"
+      - name: Test build / 測試建置
+        run: zsh lzfse-ui/build-cross.zsh --test
+      - name: Drive the UI with the action files / 以動作檔操作 UI
+        run: |
+          export app=$(cd lzfse-ui/.cross-build-test && SCUI_DEBUG=1 swift build -c release --static-swift-stdlib --show-bin-path)/LZFSE_UI
+          GDK_BACKEND=x11 xvfb-run --auto-servernum -s "-screen 0 1920x1080x24" \
+            zsh -c 'openbox & sleep 2; zsh lzfse-ui/test_ui.zsh "$app" "$RUNNER_TEMP/lzfse" ui-logs'
+      - name: Package / 打包
+        run: zsh lzfse-ui/build-cross.zsh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lzfse-ui-linux-x86_64
+          path: lzfse-ui/release/lzfse-ui-*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ui-logs-linux
+          path: ui-logs
+          if-no-files-found: warn
+
+  macos:
+    name: ui macos-arm64
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: SwiftyLab/setup-swift@v1
+        with:
+          swift-version: ${{ env.SWIFT_VERSION }}
+      - name: Point DEVELOPER_DIR at Contents/Developer
+        run: |
+          case "$DEVELOPER_DIR" in *.app) echo "DEVELOPER_DIR=$DEVELOPER_DIR/Contents/Developer" >> "$GITHUB_ENV" ;; esac
+      - name: CLI
+        run: |
+          swift --version
+          swiftc -O lzfse-cli.swift -o "$RUNNER_TEMP/lzfse"
+      - name: Screen 1920x1080
+        run: |
+          brew install displayplacer
+          id=$(displayplacer list | awk '/Persistent screen id:/ {print $4; exit}')
+          displayplacer "id:$id res:1920x1080 scaling:off origin:(0,0) degree:0"
+      - name: Test build / 測試建置
+        run: zsh lzfse-ui/build-cross.zsh --test
+      - name: Drive the UI with the action files / 以動作檔操作 UI
+        run: |
+          app=$(cd lzfse-ui/.cross-build-test && SCUI_DEBUG=1 swift build -c release --show-bin-path)/LZFSE_UI
+          zsh lzfse-ui/test_ui.zsh "$app" "$RUNNER_TEMP/lzfse" ui-logs
+      - name: Package / 打包
+        run: zsh lzfse-ui/build-cross.zsh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lzfse-ui-macos-arm64
+          path: lzfse-ui/release/lzfse-ui-*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ui-logs-macos
+          path: ui-logs
+          if-no-files-found: warn
+
+  windows:
+    name: ui windows-x86_64
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: LF line endings / LF 換行
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: seanmiddleditch/gha-setup-vsdevenv@v5
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          swift-version: swift-${{ env.SWIFT_VERSION }}-release
+          swift-build: ${{ env.SWIFT_VERSION }}-RELEASE
+      # zsh from MSYS2, run inside Git Bash: in MSYS2's own shell SwiftPM failed every clone (swift-cross-ui ci.yml).
+      # zsh 取自 MSYS2，在 Git Bash 裡執行：在 MSYS2 自己的 shell 裡 SwiftPM 每次 clone 都失敗（swift-cross-ui 的 ci.yml）。
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: zsh
+      - name: Put zsh into Git Bash
+        shell: msys2 {0}
+        run: |
+          git_usr="$(cygpath -u 'C:\Program Files\Git\usr')"
+          cp -v /usr/bin/zsh*.exe "$git_usr/bin/"
+          for dll in $(ldd /usr/bin/zsh.exe | awk '/\/usr\/bin\// {print $3}'); do
+            [ -e "$git_usr/bin/${dll##*/}" ] || cp -v "$dll" "$git_usr/bin/"
+          done
+          cp -r /usr/lib/zsh "$git_usr/lib/"
+          cp -r /usr/share/zsh "$git_usr/share/"
+      - name: Install the Windows App Runtime 2.6
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe -OutFile $f
+          $sig = Get-AuthenticodeSignature $f
+          "$($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
+          & $f --quiet
+          if ($LASTEXITCODE -ne 0) { throw "installer exited $LASTEXITCODE" }
+      - name: FFmpeg, for the screenshots / FFmpeg，供拍照使用
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed: $LASTEXITCODE" }
+            Join-Path $env:ChocolateyInstall 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      - name: Screen 1920x1080
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Test build / 測試建置
+        run: |
+          export PATH="$PATH:/c/Program Files/LLVM/bin"
+          zsh lzfse-ui/build-win.zsh --test
+      - name: Drive the UI with the action files / 以動作檔操作 UI
+        run: zsh lzfse-ui/test_ui.zsh lzfse-ui/.win-build-test/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe lzfse-ui/.win-build-test/lzfse.exe ui-logs
+      - name: Package / 打包
+        run: |
+          export PATH="$PATH:/c/Program Files/LLVM/bin"
+          zsh lzfse-ui/build-win.zsh
+          cd lzfse-ui/release
+          name="lzfse-ui-$(cat ../../VERSION)-windows-x86_64.zip"
+          mv LZFSE_UI_Win.zip "$name"
+          sha256sum "$name" > "$name.sha256"
+          cat "$name.sha256"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lzfse-ui-windows-x86_64
+          path: lzfse-ui/release/lzfse-ui-*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ui-logs-windows
+          path: ui-logs
+          if-no-files-found: warn

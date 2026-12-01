@@ -1,0 +1,10 @@
+action,x,y,origin,button,key,micros,note,platform
+# Switch to Decompress and press it: switching clears the output path, so the button is disabled and nothing
+# may be written. Then switch back.
+# 切到解壓縮並按下：切換會清除輸出路徑，按鈕因此停用，不得寫出任何東西。然後切回來。
+taplabel,,,,,○ Decompress / 解壓縮,,switch the mode,macos|windows|gtk
+sleep,,,,,,1000000,,macos|windows|gtk
+taplabel,,,,,Decompress / 解壓縮,,disabled: nothing may happen,macos|windows|gtk
+sleep,,,,,,2000000,,macos|windows|gtk
+taplabel,,,,,○ Compress / 壓縮,,switch back,macos|windows|gtk
+sleep,,,,,,1000000,,macos|windows|gtk

@@ -101,6 +101,7 @@ if [[ $MODE == local ]]; then
 fi
 
 TAG=v$VERSION
+UI_ASSETS=(lzfse-ui-$VERSION-windows-x86_64.zip lzfse-ui-$VERSION-macos-arm64.zip lzfse-ui-$VERSION-linux-x86_64.tar.zst)
 # ---------------------------------------------------------------------
 # --github 1. Refuse before anything outward-facing.
 # --github 1. 在任何對外動作之前先拒絕。
@@ -134,7 +135,8 @@ git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && TAG_SHA=$(git rev-parse
 # 上一次執行留下的 bucket commit、release notes、本腳本。
 if [[ -n $TAG_SHA && $TAG_SHA != $HEAD_SHA ]]; then
   extra=$(git diff --name-only "$TAG_SHA" HEAD -- lzfse-cli.swift release.zsh verify_archive.zsh \
-    helper_windows/swift_windows_env.zsh VERSION .github/workflows/release.yml)
+    helper_windows/swift_windows_env.zsh VERSION .github/workflows/release.yml .github/workflows/ui.yml \
+    lzfse-ui/lzfse-ui-win.swift lzfse-ui/build-win.zsh lzfse-ui/build-cross.zsh)
   [[ -z $extra ]] || die "$TAG exists at ${TAG_SHA[1,8]} and HEAD changes what it was built from: ${extra//$'\n'/ }" \
                          "$TAG 已存在於 ${TAG_SHA[1,8]}，且 HEAD 改動了建置來源：${extra//$'\n'/ }"
 fi
@@ -184,6 +186,14 @@ if (( ! released )); then
   gh run watch "$run_id" -R "$REPO" --exit-status --interval 30 >/dev/null || \
     die "CI failed: https://github.com/$REPO/actions/runs/$run_id; fix, delete the tag and re-run" \
         "CI 失敗：https://github.com/$REPO/actions/runs/$run_id；修正後刪除 tag 再執行"
+  # The same tag push started ui.yml, which builds the GUI, drives it with lzfse-ui/actions and packages it.
+  # 同一次 tag 推送也啟動了 ui.yml：它建置 GUI、以 lzfse-ui/actions 操作測試並打包。
+  ui_run_id=$(gh run list -R "$REPO" --workflow ui.yml --branch "$TAG" --commit "$TAG_SHA" --limit 1 --json databaseId -q '.[0].databaseId // empty')
+  [[ -n $ui_run_id ]] || die "no ui.yml run for $TAG; see https://github.com/$REPO/actions / 沒有 $TAG 的 ui.yml 執行"
+  say "  waiting for the UI's CI / 等待 UI 的 CI：https://github.com/$REPO/actions/runs/$ui_run_id"
+  gh run watch "$ui_run_id" -R "$REPO" --exit-status --interval 30 >/dev/null || \
+    die "UI CI failed: https://github.com/$REPO/actions/runs/$ui_run_id; fix, delete the tag and re-run" \
+        "UI 的 CI 失敗：https://github.com/$REPO/actions/runs/$ui_run_id；修正後刪除 tag 再執行"
 fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lzfse-publish.XXXXXX")
@@ -276,6 +286,14 @@ if (( ! released )); then
     check_archive "$tmp/ci/lzfse-$plat" "$plat"
     assets+=("$tmp/ci/lzfse-$plat/lzfse-$VERSION-$plat.tar.zst" "$tmp/ci/lzfse-$plat/lzfse-$VERSION-$plat.tar.zst.sha256")
   done
+  gh run download "$ui_run_id" -R "$REPO" -D "$tmp/ui" -p 'lzfse-ui-*' || die "cannot download the artifacts of run $ui_run_id / 無法下載 run $ui_run_id 的 artifact"
+  for base in $UI_ASSETS; do
+    f=( $tmp/ui/*/$base(N) )
+    (( ${#f} == 1 )) && [[ -f ${f[1]}.sha256 ]] || die "run $ui_run_id has no $base with its .sha256 / run $ui_run_id 沒有 $base 或其 .sha256"
+    [[ $(sha256_of "${f[1]}") == $(cut -d' ' -f1 < "${f[1]}.sha256") ]] || die "$base: .sha256 disagrees / $base：.sha256 不符"
+    say "    $base  $(sha256_of "${f[1]}")"
+    assets+=("${f[1]}" "${f[1]}.sha256")
+  done
   gh release create "$TAG" -R "$REPO" --verify-tag --title "lzfse $VERSION" --notes-file "$tmp/notes.md" "${assets[@]}" >/dev/null \
     || die "gh release create failed / gh release create 失敗"
   say "  created / 已建立：https://github.com/$REPO/releases/tag/$TAG ($(gh api "repos/$REPO/releases/tags/$TAG" --jq .author.login))"
@@ -297,6 +315,17 @@ for plat in $PLATFORMS; do
   check_archive "$tmp/pub" "$plat"
   HASH[$plat]=$REPLY
 done
+# The GUI packages too, on the publishing run: a tag released before ui.yml existed (v0.2.1) has none.
+# GUI 封存也檢查，但只在發布的那一次：ui.yml 出現之前發布的 tag（v0.2.1）沒有這些檔案。
+if (( ! released )); then
+  for base in $UI_ASSETS; do
+    curl -fsSL -o "$tmp/pub/$base" "https://github.com/$REPO/releases/download/$TAG/$base" \
+      || die "cannot download $base from the release / 無法從 release 下載 $base"
+    f=( $tmp/ui/*/$base )
+    [[ $(sha256_of "$tmp/pub/$base") == $(cut -d' ' -f1 < "${f[1]}.sha256") ]] || die "the public $base differs / 公開的 $base 不同"
+    say "    $base"
+  done
+fi
 
 # ---------------------------------------------------------------------
 # --github 5. The release notes, read back; on a re-run for a released tag this is what refreshes them. REST, as

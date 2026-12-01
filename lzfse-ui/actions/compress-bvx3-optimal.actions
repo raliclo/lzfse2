@@ -1,0 +1,9 @@
+action,x,y,origin,button,key,micros,note,platform
+# Select BVX3, turn on optimal parsing, compress. test_ui.zsh checks that the output really holds a bvx3 block.
+# 選 BVX3、開啟最優解析、壓縮。test_ui.zsh 檢查輸出裡確實是 bvx3 區塊。
+taplabel,,,,,BVX3 (Maximum Compression),,select BVX3,macos|windows|gtk
+sleep,,,,,,1000000,the toggles appear,macos|windows|gtk
+taplabel,,,,,Optimal Parsing / 最優解析（最慢、最佳壓縮率）,,turn on optimal parsing,macos|windows|gtk
+sleep,,,,,,500000,,macos|windows|gtk
+taplabel,,,,,Compress / 壓縮,,press Compress,macos|windows|gtk
+sleep,,,,,,3000000,let it finish,macos|windows|gtk

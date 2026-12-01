@@ -13,70 +13,74 @@ counterpart of the macOS `lzfse-ui.swift`.
 
 ## ⚠️ 執行需求 / Runtime Requirements
 
-### 1. Windows App Runtime 1.5（**必須含 DDLM**）/ Windows App Runtime 1.5 (**DDLM required**)
+### 1. Windows App Runtime 2.6（**必須含 DDLM**）/ Windows App Runtime 2.6 (**DDLM required**)
 
-WinUIBackend 透過 bootstrapper 動態載入 **Windows App SDK 1.5**。
-swift-winui 寫死請求 1.5（`WINDOWSAPPSDK_RELEASE_MAJORMINOR = 0x00010005`），
-因此**必須安裝 1.5 runtime 的完整套件組**，特別是 **DDLM（Dynamic Dependency Lifetime Manager）**。
+> **更正 2026-12-01**：本節原本寫 1.5（`0x00010005`、DDLM `5001.x`、`winget install Microsoft.WindowsAppRuntime.1.5`
+> 不夠）。那對 2026-11-05 以前的 swift-winui 才成立；之後的 bindings 以 Windows App SDK 2.6.5 建置，裝 1.5 已無法執行
+> 現在的建置。重新確認（先建置一次）：
+> `grep -rE '_RELEASE_MAJORMINOR |_DOTQUADSTRING ' lzfse-ui/.win-build/.build/checkouts/swift-winui/Sources/CWinAppSDK/nuget/include/WindowsAppSDK-VersionInfo.h`
+> **CORRECTED 2026-12-01**: this section said 1.5 (`0x00010005`, DDLM `5001.x`, `winget install
+> Microsoft.WindowsAppRuntime.1.5` not being enough). That held for swift-winui before 2026-11-05; its bindings are
+> built against Windows App SDK 2.6.5 since, and installing 1.5 does not run a current build. The command above
+> (after one build) re-derives it.
 
-WinUIBackend dynamically loads **Windows App SDK 1.5** via its bootstrapper.
-swift-winui hard-codes a request for 1.5 (`WINDOWSAPPSDK_RELEASE_MAJORMINOR = 0x00010005`),
-so the **complete 1.5 runtime must be installed**, in particular the
-**DDLM (Dynamic Dependency Lifetime Manager)** package.
+WinUIBackend 透過 bootstrapper 動態載入 **Windows App Runtime**。swift-winui 請求 2.6
+（`WINDOWSAPPSDK_RELEASE_MAJORMINOR = 0x00020006`，SDK 2.6.5），
+因此需要 2.6 runtime 的套件組，包含 **DDLM（Dynamic Dependency Lifetime Manager）**，而不只是 framework 套件。
 
-> **常見陷阱 / Common pitfall**：機器上常只有 1.5 的 *framework* 套件（被其他 app 順帶安裝），
-> 但缺 **DDLM `5001.x`**。此時 UI 啟動會立即崩潰（exit 132 / SIGILL），錯誤為：
-> A machine often has only the 1.5 *framework* package (pulled in by some other app) but is
-> missing the **DDLM `5001.x`**. The UI then crashes immediately on launch (exit 132 / SIGILL):
->
-> ```
-> WARI_INIT_ERROR: Package dependency criteria could not be resolved.
-> WinUI/SwiftApplication.swift:64: Fatal error: fatal
-> ```
+WinUIBackend dynamically loads the **Windows App Runtime** via its bootstrapper. swift-winui requests 2.6
+(`WINDOWSAPPSDK_RELEASE_MAJORMINOR = 0x00020006`, SDK 2.6.5), so the 2.6 runtime's package set is needed,
+including the **DDLM (Dynamic Dependency Lifetime Manager)** and not only the framework package.
 
-#### 檢查是否已安裝 1.5 DDLM / Check whether the 1.5 DDLM is installed
+> **缺少 runtime 時的情況**：bootstrapper 會要求 Windows 顯示「需要 Windows App Runtime」的提示
+> （swift-winui `Initialize.swift` 的 `OnNoMatch_ShowUI`）。1.5 時期缺 DDLM 的症狀是啟動即崩潰（exit 132 / SIGILL，
+> `WARI_INIT_ERROR: Package dependency criteria could not be resolved.`）；**2.6 缺 DDLM 時的症狀尚未驗證**。
+> **When the runtime is missing**: the bootstrapper asks Windows to show its "requires the Windows App Runtime"
+> prompt (`OnNoMatch_ShowUI` in swift-winui's `Initialize.swift`). With 1.5 a missing DDLM crashed at launch
+> (exit 132 / SIGILL, the `WARI_INIT_ERROR` above); **what a missing 2.6 DDLM looks like is not verified**.
+
+#### 檢查是否已安裝 2.6 runtime / Check whether the 2.6 runtime is installed
 
 ```powershell
-Get-AppxPackage -Name "*DDLM*" | Where-Object { $_.Version -match "^5001" } |
+Get-AppxPackage | Where-Object { $_.Name -match 'WinAppRuntime\.(DDLM|Main)\.2|WindowsAppRuntime\.2$' } |
   Select-Object Name, Architecture, Version
 ```
 
-有輸出（例如 `Microsoft.WinAppRuntime.DDLM.5001.373.1736.0-x6  X64`）即代表就緒。
-空白代表**未安裝**，請依下方安裝。
-Output (e.g. `Microsoft.WinAppRuntime.DDLM.5001.373.1736.0-x6  X64`) means it's ready.
-Empty output means it's **missing** — install it as below.
+可執行本 app 的一台機器（2026-12-01）列出 x64 的 `Microsoft.WinAppRuntime.DDLM.2.6.5.0-x6`、
+`MicrosoftCorporationII.WinAppRuntime.Main.2`（2.6.5.0）與 `Microsoft.WindowsAppRuntime.2`（2.7.0.0，framework）。
+沒有 DDLM 那一行就請依下方安裝。
+A machine that runs the app (2026-12-01) lists, for x64, `Microsoft.WinAppRuntime.DDLM.2.6.5.0-x6`,
+`MicrosoftCorporationII.WinAppRuntime.Main.2` (2.6.5.0) and `Microsoft.WindowsAppRuntime.2` (2.7.0.0, the framework).
+Without the DDLM line, install it as below.
 
-#### 安裝 1.5 完整 runtime（含 DDLM）/ Install the complete 1.5 runtime (incl. DDLM)
+#### 安裝 2.6 runtime（含 DDLM）/ Install the 2.6 runtime (incl. DDLM)
 
-`winget install Microsoft.WindowsAppRuntime.1.5` **不夠**——它只裝 framework，**不會註冊 DDLM**
-（DDLM 需要系統管理員權限做 machine-wide provisioning）。
-請改用 Microsoft 官方 redistributable，**以系統管理員執行**：
-
-`winget install Microsoft.WindowsAppRuntime.1.5` is **not enough** — it installs only the
-framework and does **not** register the DDLM (which needs admin-level machine-wide
-provisioning). Use the official Microsoft redistributable, **run as Administrator**:
+使用 Microsoft 官方安裝程式，**以系統管理員執行**（版本固定為 2.6.5，與 swift-cross-ui 的 CI 相同；
+2026-12-01 確認網址有效，未在乾淨的機器上實際安裝）：
+Use Microsoft's installer, **run as Administrator** (pinned to 2.6.5, as swift-cross-ui's CI does; the URL was
+checked on 2026-12-01, an install on a clean machine was not):
 
 ```powershell
-# 下載官方 1.5 x64 redistributable / Download the official 1.5 x64 redistributable
+# 下載官方 2.6.5 x64 安裝程式 / Download the official 2.6.5 x64 installer
 Invoke-WebRequest -UseBasicParsing `
-  -Uri "https://aka.ms/windowsappsdk/1.5/latest/windowsappruntimeinstall-x64.exe" `
-  -OutFile "$env:TEMP\WindowsAppRuntimeInstall-1.5-x64.exe"
+  -Uri "https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe" `
+  -OutFile "$env:TEMP\WindowsAppRuntimeInstall-2.6.5-x64.exe"
 
 # 以系統管理員執行（會跳 UAC，請按「是」）/ Run elevated (approve the UAC prompt)
-Start-Process "$env:TEMP\WindowsAppRuntimeInstall-1.5-x64.exe" `
-  -ArgumentList "--force","--quiet" -Verb RunAs -Wait
+Start-Process "$env:TEMP\WindowsAppRuntimeInstall-2.6.5-x64.exe" `
+  -ArgumentList "--quiet" -Verb RunAs -Wait
 ```
 
-安裝後再次以上方指令確認 DDLM `5001.x` 已出現。
-After installing, re-run the check above and confirm DDLM `5001.x` appears.
+安裝後再次以上方指令確認 DDLM 已出現。
+After installing, re-run the check above and confirm the DDLM appears.
 
-### 2. Swift for Windows runtime 在 PATH / Swift for Windows runtime on PATH
+### 2. 不需安裝 Swift / Swift does not need to be installed
 
-exe 依賴 Swift runtime DLL（swiftCore.dll、Foundation.dll 等）。在已安裝 Swift 工具鏈的機器上，
-這些 DLL 已在 PATH，無需額外處理。**zip 不含 Swift runtime DLL。**
+更正 2026-12-01：本節原本寫「zip 不含 Swift runtime DLL」。現在 app 匯入的 Swift 與 VC++ runtime DLL 都在 zip 內，
+隨附的 `lzfse.exe` 則已靜態連結 Swift runtime。
 
-The exe depends on the Swift runtime DLLs (swiftCore.dll, Foundation.dll, …). On a machine
-with the Swift toolchain installed they're already on PATH. **The zip does not bundle them.**
+CORRECTED 2026-12-01: this said the zip does not bundle the Swift runtime DLLs. The Swift and VC++ runtime DLLs
+the app imports are in the zip now, and the companion `lzfse.exe` has the Swift runtime linked in.
 
 ---
 
@@ -90,17 +94,24 @@ LZFSE_UI_Win/
 ├─ LZFSE_UI_Win.exe                                          # 主程式 / the app
 ├─ lzfse.exe                                                 # 隨附 CLI / companion CLI
 ├─ AppIcon.ico                                               # 圖示 / icon
-├─ SwiftJava.dll                                             # Swift 相依 / dependency
-└─ swift-winui_CWinAppSDK.resources/
+└─ swift-winui_CWinAppSDK.bundle/
+   ├─ Info.plist
+   ├─ Microsoft.Web.WebView2.Core.dll
    └─ Microsoft.WindowsAppRuntime.Bootstrap.dll             # bootstrapper（由相對路徑載入）
 ```
+
+更正 2026-12-01：原本列的是 `swift-winui_CWinAppSDK.resources/` 與 `SwiftJava.dll`。Swift 6.4 的建置系統把資源資料夾命名為
+`.bundle`，而目前的建置不產生 `SwiftJava.dll`。重新列出：`tar -tf lzfse-ui/release/LZFSE_UI_Win.zip`（Windows 的 tar）。
+CORRECTED 2026-12-01: this listed `swift-winui_CWinAppSDK.resources/` and `SwiftJava.dll`. Swift 6.4's build system
+names the resource folder `.bundle`, and a current build produces no `SwiftJava.dll`. The command above (Windows'
+own tar) re-lists it.
 
 解壓後執行資料夾內的 `LZFSE_UI_Win.exe` 即可。
 Extract and run `LZFSE_UI_Win.exe` inside the folder.
 
-> Bootstrap DLL 必須留在 `swift-winui_CWinAppSDK.resources\` 子資料夾——
+> Bootstrap DLL 必須留在 `swift-winui_CWinAppSDK.bundle\` 子資料夾——
 > `WindowsAppRuntimeInitializer` 以相對路徑載入它，請勿移動或攤平目錄結構。
-> Keep the bootstrap DLL inside the `swift-winui_CWinAppSDK.resources\` subfolder —
+> Keep the bootstrap DLL inside the `swift-winui_CWinAppSDK.bundle\` subfolder —
 > `WindowsAppRuntimeInitializer` loads it via that relative path; don't flatten the layout.
 
 ---
@@ -142,7 +153,8 @@ Extract and run `LZFSE_UI_Win.exe` inside the folder.
 建置流程 / The script will：
 1. 以 `grep -v '^runCLI()$'` 將 `../lzfse-cli.swift` 當函式庫編入 / strip `runCLI()` and import the codec as a library
 2. `swift build -c release`（log 寫入 `.win-build/build.log`）
-3. 以 `helper_windows/compile.bat` 建置隨附的 `lzfse.exe` CLI / build the companion `lzfse.exe` CLI via `helper_windows/compile.bat`
+3. 以 `swiftc -O` 將隨附的 `lzfse.exe` CLI 建到 `.win-build/`（2026-12-01 以前經由 `helper_windows/compile.bat`，會改寫追蹤中的 `helper_windows/lzfse.exe`）
+   build the companion `lzfse.exe` CLI into `.win-build/` with `swiftc -O` (until 2026-12-01 via `helper_windows/compile.bat`, which overwrote the tracked `helper_windows/lzfse.exe`)
 4. 以 Windows 內建 bsdtar 打包 exe + 必要執行檔成 `lzfse-ui/release/LZFSE_UI_Win.zip`
    package everything into `lzfse-ui/release/LZFSE_UI_Win.zip` with the Windows bsdtar
 
@@ -174,8 +186,8 @@ This section records how the Windows build **currently behaves**. It used to be 
 as a dated status list full of "now exposes" and "currently pins" — diffs against a state
 no reader can see. The round bookkeeping has been moved out; see the end of this section.
 
-- `build-win.zsh` 建置 SwiftCrossUI app，接著執行 `helper_windows/compile.bat` 產生
-  隨附的 CLI。/ Builds the SwiftCrossUI app, then builds the companion CLI.
+- `build-win.zsh` 建置 SwiftCrossUI app，接著在 `.win-build/` 產生
+  隨附的 CLI。/ Builds the SwiftCrossUI app, then builds the companion CLI in `.win-build/`.
 - SwiftCrossUI 相依項釘在 `https://github.com/raliclo/swift-cross-ui.git` 的 `develop`
   分支。/ The SwiftCrossUI dependency is pinned to the `develop` branch.
 - Windows app icon 由與 macOS 版相同的 `AppIcon.png` 產生：先做出
@@ -191,8 +203,9 @@ no reader can see. The round bookkeeping has been moved out; see the end of this
   |-- LZFSE_UI_Win.exe
   |-- lzfse.exe
   |-- AppIcon.ico
-  |-- SwiftJava.dll
-  `-- swift-winui_CWinAppSDK.resources/
+  `-- swift-winui_CWinAppSDK.bundle/
+      |-- Info.plist
+      |-- Microsoft.Web.WebView2.Core.dll
       `-- Microsoft.WindowsAppRuntime.Bootstrap.dll
   ```
 

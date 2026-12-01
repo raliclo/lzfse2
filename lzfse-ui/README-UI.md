@@ -48,7 +48,8 @@ open "LZFSE_UI.app"
 ```
 
 For the Windows GUI, see `README-UI-Win.md` (`build-win.zsh` →
-`LZFSE_UI_Win.exe`; requires Windows App SDK 1.5 including the DDLM package).
+`LZFSE_UI_Win.exe`; requires the Windows App Runtime 2.6 including the DDLM package;
+CORRECTED 2026-12-01, this said Windows App SDK 1.5).
 
 ---
 

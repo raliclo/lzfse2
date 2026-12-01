@@ -16,8 +16,10 @@ if not defined LZFSE_SWIFT_VERSION (
 set "PATH=%LZFSE_SWIFT_RT%;%LZFSE_SWIFT_TC%;%PATH%"
 echo Swift %LZFSE_SWIFT_VERSION%: %LZFSE_SWIFT_TC%
 
+:: -static-stdlib, as release.zsh and build-cli-win.zsh: lzfse.exe needs no Swift DLL (until 2026-12-01
+:: it imported two). The three LNK4217 warnings are explained in release.zsh and stay visible.
 set "_build_exe=lzfse-build-%RANDOM%.exe"
-swiftc -O ../lzfse-cli.swift -o "%_build_exe%" 
+swiftc -O -static-stdlib ../lzfse-cli.swift -o "%_build_exe%"
 
 if errorlevel 1 (
     echo COMPILE_FAILED %TIME:~0,8%

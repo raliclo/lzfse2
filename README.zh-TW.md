@@ -99,7 +99,7 @@ cd lzfse-ui
 
 目前 Windows UI/build 的重點：
 
-- `build-win.zsh` 會先建置 SwiftCrossUI app，再執行 `helper_windows/compile.bat` 取得最新 `lzfse.exe`，並打包進 `LZFSE_UI_Win.zip`。
+- `build-win.zsh` 會先建置 SwiftCrossUI app，再將最新的 `lzfse.exe` 編譯到 `lzfse-ui/.win-build/`，並打包進 `LZFSE_UI_Win.zip`。
 - SwiftCrossUI dependency 目前使用 `https://github.com/raliclo/swift-cross-ui.git` 的 `develop` branch，以取得新的 folder selection API。
 - Windows 版資料夾選擇已改用 SwiftCrossUI `chooseFile(... allowSelectingFiles: false, allowSelectingDirectories: true)`，由 WinUIBackend 的 `FolderPicker` 處理；不再使用自製 `SHBrowseForFolderW` helper。
 - UI 提供 `Optimal3 / 最優解析`（`-algo other3 -optimal3`）、BVX3 Lazy2 / Optimal、Equivalent Command、封裝的 `.\lzfse.exe` 解包命令。
@@ -115,7 +115,7 @@ cd helper_windows
 # → helper_windows/release/lzfse-cli.zip
 ```
 
-**執行需求：** GUI 需安裝 **Windows App SDK 1.5 runtime（含 DDLM 套件）**，否則無法啟動（exit 132）。DDLM 安裝、功能與疑難排解詳見 [lzfse-ui/README-UI-Win.md](lzfse-ui/README-UI-Win.md)。
+**執行需求：** GUI 需安裝 **Windows App Runtime 2.6（含 DDLM 套件）**，否則無法啟動（2026-12-01 更正：原本寫 1.5，那適用於 2026-11-05 以前的建置）。DDLM 安裝、功能與疑難排解詳見 [lzfse-ui/README-UI-Win.md](lzfse-ui/README-UI-Win.md)。
 
 ## 用法
 

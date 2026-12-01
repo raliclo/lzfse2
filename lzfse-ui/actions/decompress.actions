@@ -1,0 +1,5 @@
+action,x,y,origin,button,key,micros,note,platform
+# Decompress the --input archive (the app starts with --decompress). Used for a single file and for a folder.
+# 解壓縮 --input 的封存（app 以 --decompress 啟動）。單一檔案與資料夾共用。
+taplabel,,,,,Decompress / 解壓縮,,press Decompress,macos|windows|gtk
+sleep,,,,,,4000000,let it finish,macos|windows|gtk
