@@ -1,5 +1,9 @@
 action,x,y,origin,button,key,micros,note,platform
 # Compress the --input file with the default algorithm (other3).
 # 以預設演算法（other3）壓縮 --input 的檔案。
+# The wait first: a label is found where the layout has it at that moment, and on the first start on a Windows runner
+# the button moved after it was found, so the click missed (run 46676376296).
+# 先等待：標籤以當下的版面定位；在 Windows runner 上第一次啟動時，按鈕在定位之後又移動，點擊因此落空（run 46676376296）。
+sleep,,,,,,3000000,the first layout settles,macos|windows|gtk
 taplabel,,,,,Compress / 壓縮,,press Compress,macos|windows|gtk
 sleep,,,,,,3000000,let it finish,macos|windows|gtk
