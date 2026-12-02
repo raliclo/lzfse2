@@ -8,13 +8,21 @@
 #
 # The runners, Swift setup, screen setup and Windows App Runtime steps are those of raliclo/swift-cross-ui's ci.yml,
 # where each was measured. x86_64 Windows and Linux, arm64 macOS only: macOS 27, which swift-cross-ui needs, has no
-# Intel Macs; Windows and Linux arm64 have not been tried.
+# Intel Macs; Windows and Linux arm64 have not been tried. macos-x86_64-rosetta runs the x86_64 slice translated.
 # runner、Swift、螢幕與 Windows App Runtime 的步驟取自 raliclo/swift-cross-ui 的 ci.yml，在那裡逐一量測過。目前只有
 # x86_64 的 Windows 與 Linux、arm64 的 macOS：swift-cross-ui 需要的 macOS 27 沒有 Intel Mac；Windows 與 Linux 的 arm64
-# 尚未試過。
+# 尚未試過。macos-x86_64-rosetta 以轉譯方式執行 x86_64 版。
 #
 # As release.yml: this only builds. publish.zsh downloads the artifacts of a tag's run and puts them on the release.
 # 與 release.yml 相同：這裡只負責建置。publish.zsh 下載 tag 那次執行的 artifact，放上 release。
+#
+# windows-packaged launches the shipped zip on a runner with no Swift: the windows job tests the SCUI_DEBUG build, and
+# its toolchain on PATH would hide a DLL missing from the zip. windows-debug drives the windows job's test build with
+# the action files on such a runner too. macos-packaged and macos-debug do the same on macOS, on a runner without the
+# swift.org toolchain. See each job's own comment.
+# windows-packaged 在沒有 Swift 的 runner 上啟動出貨的 zip：windows job 測的是 SCUI_DEBUG 建置，而且它 PATH 上的工具鏈
+# 會掩蓋 zip 缺少的 DLL。windows-debug 也在這樣的 runner 上以動作檔操作 windows job 的測試建置。macos-packaged 與
+# macos-debug 在 macOS 上做同樣的事，runner 上沒有 swift.org 工具鏈。詳見各 job 的註解。
 name: UI
 
 on:
@@ -98,6 +106,24 @@ jobs:
           displayplacer "id:$id res:1920x1080 scaling:off origin:(0,0) degree:0"
       - name: Test build / 測試建置
         run: zsh lzfse-ui/build-cross.zsh --test
+      # For macos-debug: the test executable, its resource bundles (looked up beside it) and the CLI. Not named
+      # lzfse-ui-*: publish.zsh ships those, and a test build must never be shipped.
+      # 給 macos-debug：測試執行檔、其資源 bundle（在它旁邊尋找）與 CLI。名稱不是 lzfse-ui-*：publish.zsh 會出貨那些，
+      # 測試建置絕不能出貨。
+      - name: Stage the test build / 整理測試建置
+        shell: zsh {0}
+        run: |
+          set -euo pipefail
+          bin=$(cd lzfse-ui/.cross-build-test && SCUI_DEBUG=1 swift build -c release --show-bin-path)
+          mkdir -p "$RUNNER_TEMP/testbuild"
+          cp "$bin/LZFSE_UI" "$RUNNER_TEMP/lzfse" "$RUNNER_TEMP/testbuild/"
+          for b in "$bin"/*.bundle(N/); do cp -R "$b" "$RUNNER_TEMP/testbuild/"; done
+          ls -l "$RUNNER_TEMP/testbuild"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ui-test-build-macos-arm64
+          path: ${{ runner.temp }}/testbuild
+          if-no-files-found: error
       - name: Drive the UI with the action files / 以動作檔操作 UI
         run: |
           app=$(cd lzfse-ui/.cross-build-test && SCUI_DEBUG=1 swift build -c release --show-bin-path)/LZFSE_UI
@@ -115,6 +141,77 @@ jobs:
           name: ui-logs-macos
           path: ui-logs
           if-no-files-found: warn
+
+  # An experiment: the x86_64 slice, driven by the action files under Rosetta 2 on the arm64 runner. swift-cross-ui needs
+  # macOS 27 and no Intel runner has it, so this is the only way to run x86_64 here. It checks that the slice builds and
+  # behaves; it is translated, so it says nothing about speed, and it is not a real Intel Mac. Nothing here is packaged.
+  # Not tried anywhere before this job (swift-cross-ui, 2026-12-02).
+  # 實驗：x86_64 版，在 arm64 runner 上透過 Rosetta 2 以動作檔操作。swift-cross-ui 需要 macOS 27，而沒有 Intel runner 有
+  # 它，所以這是在這裡執行 x86_64 的唯一方法。它檢查該版本能建置、行為正確；它是轉譯執行，與速度無關，也不是真正的
+  # Intel Mac。這裡不打包任何東西。在這個 job 之前沒有人試過（swift-cross-ui，2026-12-02）。
+  macos-x86_64-rosetta:
+    name: ui macos-x86_64 under Rosetta
+    runs-on: xcode-27
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: SwiftyLab/setup-swift@v1
+        with:
+          swift-version: ${{ env.SWIFT_VERSION }}
+      - name: Point DEVELOPER_DIR at Contents/Developer
+        run: |
+          case "$DEVELOPER_DIR" in *.app) printf 'DEVELOPER_DIR=%s/Contents/Developer\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV" ;; esac
+      - name: Rosetta 2
+        run: |
+          set -uo pipefail
+          printf 'host / 主機：%s\n' "$(uname -m)"
+          if ! arch -x86_64 /usr/bin/true; then
+            sudo softwareupdate --install-rosetta --agree-to-license || exit 1
+            arch -x86_64 /usr/bin/true || { printf 'Rosetta does not run x86_64 code / Rosetta 無法執行 x86_64\n'; exit 1 }
+          fi
+          printf 'translated shell / 轉譯中的 shell：sysctl.proc_translated=%s\n' "$(arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated)"
+      - name: CLI (x86_64)
+        run: |
+          set -euo pipefail
+          xcrun swiftc -O -target x86_64-apple-macos27.0 lzfse-cli.swift -o "$RUNNER_TEMP/lzfse"
+          lipo -archs "$RUNNER_TEMP/lzfse"
+      - name: Screen 1920x1080
+        run: |
+          brew install displayplacer
+          id=$(displayplacer list | awk '/Persistent screen id:/ {print $4; exit}')
+          displayplacer "id:$id res:1920x1080 scaling:off origin:(0,0) degree:0"
+      # build-cross.zsh writes Package.swift and builds the host slice; the x86_64 build reuses that package.
+      # build-cross.zsh 產生 Package.swift 並建置主機架構；x86_64 建置沿用那個套件。
+      - name: Test build (x86_64) / 測試建置（x86_64）
+        run: |
+          set -euo pipefail
+          zsh lzfse-ui/build-cross.zsh --test
+          cd lzfse-ui/.cross-build-test
+          SCUI_DEBUG=1 swift build -c release --arch x86_64
+          bin=$(SCUI_DEBUG=1 swift build -c release --arch x86_64 --show-bin-path)
+          archs=$(lipo -archs "$bin/LZFSE_UI")
+          printf 'LZFSE_UI: %s\n' "$archs"
+          [[ $archs == x86_64 ]] || { printf 'not an x86_64-only executable / 不是只有 x86_64 的執行檔\n'; exit 1 }
+          printf 'app=%s/LZFSE_UI\n' "$bin" >> "$GITHUB_ENV"
+      # The executable has only an x86_64 slice, so on this arm64 host it can only run translated.
+      # 執行檔只有 x86_64，所以在這台 arm64 主機上只能以轉譯方式執行。
+      - name: Drive the UI with the action files / 以動作檔操作 UI
+        run: zsh lzfse-ui/test_ui.zsh "$app" "$RUNNER_TEMP/lzfse" ui-logs
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ui-logs-macos-x86_64-rosetta
+          path: ui-logs
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: crash-reports-macos-x86_64-rosetta
+          path: ~/Library/Logs/DiagnosticReports
+          if-no-files-found: ignore
 
   windows:
     name: ui windows-x86_64
@@ -174,6 +271,17 @@ jobs:
         run: |
           export PATH="$PATH:/c/Program Files/LLVM/bin"
           zsh lzfse-ui/build-win.zsh --test
+      # For windows-debug: the staged test build and its CLI. Not named lzfse-ui-*, which publish.zsh downloads and
+      # puts on the release; a test build must never be shipped.
+      # 給 windows-debug：已整理好的測試建置與它的 CLI。名稱不是 lzfse-ui-*，因為 publish.zsh 會下載那些放上 release；
+      # 測試建置絕不能出貨。
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ui-test-build-windows-x86_64
+          path: |
+            lzfse-ui/.win-build-test/dist
+            lzfse-ui/.win-build-test/lzfse.exe
+          if-no-files-found: error
       - name: Drive the UI with the action files / 以動作檔操作 UI
         run: zsh lzfse-ui/test_ui.zsh lzfse-ui/.win-build-test/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe lzfse-ui/.win-build-test/lzfse.exe ui-logs
       - name: Package / 打包
@@ -196,3 +304,337 @@ jobs:
           name: ui-logs-windows
           path: ui-logs
           if-no-files-found: warn
+
+  # The zip as a user gets it, on a runner where only what README-UI.md asks users to install is installed (the Windows
+  # App Runtime 2.6). Neither existing check covers this: the windows job drives the SCUI_DEBUG build, never the release
+  # build in the zip, and its Swift toolchain on PATH would supply any runtime DLL the zip lacks. The release build takes
+  # no -actionfile, so this checks that the app opens with its own DLLs; driving it stays with the windows job.
+  # How to check, and what fooled earlier checks, came from swift-cross-ui and swift_tar (2026-12-02):
+  # - staying alive proves nothing: a missing DLL leaves the loader's error dialog up under the exe's name, so the
+  #   window title must be the app's own;
+  # - "it opened" still passes when a DLL comes from somewhere else, so every loaded module is classified by path.
+  # 使用者拿到的 zip，在只裝了 README-UI.md 要求使用者安裝之物（Windows App Runtime 2.6）的 runner 上執行。既有的檢查都
+  # 涵蓋不到：windows job 操作的是 SCUI_DEBUG 建置，從未執行 zip 裡的 release 建置，而它 PATH 上的 Swift 工具鏈會補上 zip
+  # 缺少的任何執行期 DLL。release 建置不收 -actionfile，所以這裡檢查的是 app 能以自己的 DLL 開啟；操作仍由 windows job 負責。
+  # 檢查方式與先前被騙過的地方來自 swift-cross-ui 與 swift_tar（2026-12-02）：
+  # - 存活不代表什麼：缺 DLL 時載入器的錯誤對話框會以該 exe 的名義一直開著，所以視窗標題必須是 app 自己的；
+  # - DLL 從別處載入時「能開」仍會通過，所以每個已載入模組都依路徑分類。
+  windows-packaged:
+    name: ui windows-x86_64 packaged, no Swift
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: No Swift on this runner / 此 runner 上沒有 Swift
+        run: |
+          $env:Path -split ';'
+          where.exe swiftCore.dll
+          if ($LASTEXITCODE -eq 0) { throw "swiftCore.dll is on PATH / PATH 上有 swiftCore.dll" }
+          foreach ($d in "$env:ProgramFiles\Swift", "$env:LOCALAPPDATA\Programs\Swift", "C:\Library\Developer") {
+            if (Test-Path $d) { throw "a Swift installation exists / 存在 Swift 安裝：$d" }
+          }
+          exit 0
+      - name: Install the Windows App Runtime 2.6
+        run: |
+          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe -OutFile $f
+          $sig = Get-AuthenticodeSignature $f
+          "$($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
+          & $f --quiet
+          if ($LASTEXITCODE -ne 0) { throw "installer exited $LASTEXITCODE" }
+      # A fail-fast crash (0xC0000409) otherwise leaves nothing to read. / 否則 fail-fast 當機（0xC0000409）不留任何東西。
+      - name: Crash dumps / 當機傾印
+        run: |
+          $k = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\LZFSE_UI_Win.exe"
+          New-Item -Path $k -Force | Out-Null
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\dumps" | Out-Null
+          New-ItemProperty -Path $k -Name DumpFolder -PropertyType ExpandString -Value "$env:RUNNER_TEMP\dumps" -Force | Out-Null
+          New-ItemProperty -Path $k -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
+      - uses: actions/download-artifact@v7
+        with:
+          name: lzfse-ui-windows-x86_64
+          path: ${{ runner.temp }}\pkg
+      - name: Unzip / 解壓縮
+        run: |
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\pkg\lzfse-ui-*-windows-x86_64.zip"
+          $want = ((Get-Content "$($zip.FullName).sha256") -split '\s+')[0]
+          $got = (Get-FileHash -Algorithm SHA256 $zip.FullName).Hash.ToLower()
+          "sha256 $got"
+          if ($got -ne $want) { throw "sha256 differs from the .sha256 file / 與 .sha256 不符：$want" }
+          Expand-Archive -Path $zip.FullName -DestinationPath "$env:RUNNER_TEMP\app"
+          Get-ChildItem -Recurse "$env:RUNNER_TEMP\app" | Select-Object Length, FullName | Format-Table -AutoSize | Out-String -Width 300
+      - name: Launch the packaged app / 啟動打包的 app
+        run: |
+          $title = "LZFSE Compression Tool / LZFSE 壓縮工具"   # lzfse-ui-win.swift, WindowGroup
+          $exe = (Get-ChildItem -Recurse "$env:RUNNER_TEMP\app" -Filter LZFSE_UI_Win.exe | Select-Object -First 1).FullName
+          if (-not $exe) { throw "LZFSE_UI_Win.exe is not in the zip / zip 裡沒有 LZFSE_UI_Win.exe" }
+          $appDir = Split-Path $exe
+          $p = Start-Process -FilePath $exe -WorkingDirectory $appDir -PassThru
+          $deadline = (Get-Date).AddSeconds(60)
+          while ($true) {
+            Start-Sleep -Milliseconds 500
+            $p.Refresh()
+            if ($p.HasExited) { throw ("the app exited before its window appeared / 視窗出現前 app 就結束：0x{0:X8}" -f $p.ExitCode) }
+            if ($p.MainWindowTitle -eq $title) { break }
+            if ((Get-Date) -gt $deadline) {
+              throw "no window titled '$title' within 60 s; the window is '$($p.MainWindowTitle)' / 60 秒內沒有該標題的視窗"
+            }
+          }
+          "window / 視窗：$($p.MainWindowTitle)"
+          # Every module must come from the zip, from Windows, or from an installed package. All of WindowsApps, not a
+          # list of prefixes: the runtime's DDLM package is Microsoft.WinAppRuntime.DDLM.*, not Microsoft.WindowsAppRuntime.*
+          # (swift-cross-ui, 2026-12-02), and nobody has listed this app's modules on a clean runner yet; the full list
+          # below is printed so the first run shows what is really loaded.
+          # 每個模組必須來自 zip、Windows 本身，或已安裝的套件。允許整個 WindowsApps 而非一組前綴：執行期的 DDLM 套件是
+          # Microsoft.WinAppRuntime.DDLM.*，不是 Microsoft.WindowsAppRuntime.*（swift-cross-ui，2026-12-02），且還沒有人在
+          # 乾淨的 runner 上列過這個 app 的模組；下面印出完整清單，第一次執行就能看到實際載入了什麼。
+          $sys = $env:SystemRoot.TrimEnd('\') + '\'
+          $app = $appDir.TrimEnd('\') + '\'
+          $pkgs = "$env:ProgramFiles\WindowsApps\"
+          $bad = @()
+          foreach ($m in $p.Modules) {
+            $f = $m.FileName
+            if ($f.StartsWith($app, 'OrdinalIgnoreCase')) { $kind = "zip" }
+            elseif ($f.StartsWith($pkgs, 'OrdinalIgnoreCase')) { $kind = "package" }
+            elseif ($f.StartsWith($sys, 'OrdinalIgnoreCase')) {
+              # The VC++ runtime is on the runner image but not on every user's machine; listed so that can be decided.
+              # VC++ 執行期在 runner 映像上有，但不是每位使用者的機器都有；列出來以便決定。
+              $kind = if ($m.ModuleName -match '^(vcruntime|msvcp|concrt|vccorlib)') { "system VC++" } else { "system" }
+            }
+            else { $kind = "ELSEWHERE"; $bad += $f }
+            "{0,-12} {1}" -f $kind, $f
+          }
+          $null = $p.CloseMainWindow()
+          if (-not $p.WaitForExit(10000)) { $p.Kill() }
+          if ($bad.Count) { throw "$($bad.Count) module(s) loaded from outside the zip / 個模組來自 zip 以外：$($bad -join ', ')" }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: crash-dumps-windows-packaged
+          path: ${{ runner.temp }}\dumps
+          if-no-files-found: ignore
+
+  # The test build (SCUI_DEBUG=1) driven by the action files, as in the windows job, but on a runner with no Swift: the
+  # same dist/ layout as the zip, so a runtime DLL that build-win.zsh fails to stage makes the replays fail here instead
+  # of being found through the toolchain. windows-packaged checks the release build itself; only a test build can be
+  # driven.
+  # 以動作檔操作測試建置（SCUI_DEBUG=1），與 windows job 相同，但在沒有 Swift 的 runner 上：dist/ 的配置與 zip 相同，所以
+  # build-win.zsh 漏放的執行期 DLL 會讓這裡的重放失敗，而不是經由工具鏈被找到。windows-packaged 檢查 release 建置本身；
+  # 只有測試建置能被操作。
+  windows-debug:
+    name: ui windows-x86_64 test build, no Swift
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: No Swift on this runner / 此 runner 上沒有 Swift
+        run: |
+          $env:Path -split ';'
+          where.exe swiftCore.dll
+          if ($LASTEXITCODE -eq 0) { throw "swiftCore.dll is on PATH / PATH 上有 swiftCore.dll" }
+          foreach ($d in "$env:ProgramFiles\Swift", "$env:LOCALAPPDATA\Programs\Swift", "C:\Library\Developer") {
+            if (Test-Path $d) { throw "a Swift installation exists / 存在 Swift 安裝：$d" }
+          }
+          exit 0
+      - name: LF line endings / LF 換行
+        run: git config --global core.autocrlf false
+      # test_ui.zsh, the action files and lzfse-cli.swift (its input data). / test_ui.zsh、動作檔與 lzfse-cli.swift（輸入資料）。
+      - uses: actions/checkout@v5
+      # zsh only; no Swift steps. test_ui.zsh runs in the MSYS2 shell, where cygpath gives native paths. path-type
+      # inherit so ffmpeg is found; with no Swift on the runner there is nothing to inherit that could hide a DLL.
+      # 只裝 zsh，沒有任何 Swift 步驟。test_ui.zsh 在 MSYS2 shell 裡執行，由 cygpath 提供原生路徑。path-type inherit
+      # 讓 ffmpeg 找得到；runner 上沒有 Swift，繼承的 PATH 不會掩蓋缺少的 DLL。
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: zsh
+      - name: Install the Windows App Runtime 2.6
+        run: |
+          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe -OutFile $f
+          $sig = Get-AuthenticodeSignature $f
+          "$($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
+          & $f --quiet
+          if ($LASTEXITCODE -ne 0) { throw "installer exited $LASTEXITCODE" }
+      - name: FFmpeg, for the screenshots / FFmpeg，供拍照使用
+        run: |
+          if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed: $LASTEXITCODE" }
+            Join-Path $env:ChocolateyInstall 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      - name: Screen 1920x1080
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - uses: actions/download-artifact@v7
+        with:
+          name: ui-test-build-windows-x86_64
+          path: ${{ runner.temp }}\testbuild
+      - name: Drive the UI with the action files / 以動作檔操作 UI
+        shell: msys2 {0}
+        run: |
+          tb=$(cygpath -u "$RUNNER_TEMP")/testbuild
+          ls -l "$tb" "$tb/dist/LZFSE_UI_Win"
+          zsh lzfse-ui/test_ui.zsh "$tb/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe" "$tb/lzfse.exe" ui-logs
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ui-logs-windows-debug
+          path: ui-logs
+          if-no-files-found: warn
+
+  # macOS counterparts of windows-packaged and windows-debug, on a runner that never ran setup-swift. Xcode is part of
+  # every macOS image and cannot be removed, so "no Swift" here means no swift.org toolchain, which built the app; the
+  # Swift runtime itself is part of macOS. What would break a user is a dylib found through the toolchain (an LC_RPATH
+  # into it), so every loaded image is listed with DYLD_PRINT_LIBRARIES and classified by path, as on Windows.
+  # A missing dylib makes dyld abort the process at once (no dialog as on Windows), so here "alive with an on-screen
+  # window of its own" is enough; reading window titles would need Screen Recording permission.
+  # Not covered: Gatekeeper. A downloaded artifact carries no quarantine attribute, and the app is not notarized
+  # (release-notes/v0.2.2.md), so what a user's first launch shows cannot be reproduced here.
+  # windows-packaged 與 windows-debug 的 macOS 對應版本，在從未執行 setup-swift 的 runner 上。Xcode 是每個 macOS 映像的
+  # 一部分且無法移除，所以這裡的「沒有 Swift」指的是沒有建置 app 的 swift.org 工具鏈；Swift runtime 本身是 macOS 的一部分。
+  # 會讓使用者出問題的是經由工具鏈找到的 dylib（指向它的 LC_RPATH），所以與 Windows 相同，以 DYLD_PRINT_LIBRARIES 列出
+  # 每個載入的映像並依路徑分類。缺 dylib 時 dyld 會立刻中止行程（不像 Windows 留下對話框），所以這裡「存活且有自己的
+  # 螢幕上視窗」即可；讀取視窗標題需要螢幕錄製權限。
+  # 未涵蓋：Gatekeeper。下載的 artifact 不帶隔離屬性，而 app 未經公證（release-notes/v0.2.2.md），使用者第一次啟動
+  # 時看到的情形無法在這裡重現。
+  macos-packaged:
+    name: ui macos-arm64 packaged, no swift.org toolchain
+    needs: macos
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - name: No swift.org toolchain / 沒有 swift.org 工具鏈
+        run: |
+          set -uo pipefail
+          printf 'xcrun swift: %s\n' "$(xcrun --find swift)"
+          bad=(/Library/Developer/Toolchains/*.xctoolchain(N) ~/Library/Developer/Toolchains/*.xctoolchain(N)
+               ${RUNNER_TOOL_CACHE:-/nonexistent}/swift*(N))
+          (( ${#bad} == 0 )) || { printf 'a swift.org toolchain is installed / 已安裝 swift.org 工具鏈：%s\n' "${bad[@]}"; exit 1 }
+      - uses: actions/download-artifact@v7
+        with:
+          name: lzfse-ui-macos-arm64
+          path: ${{ runner.temp }}/pkg
+      - name: Unzip / 解壓縮
+        run: |
+          set -euo pipefail
+          zip=("$RUNNER_TEMP"/pkg/lzfse-ui-*-macos-arm64.zip)
+          read -r want _ < "$zip[1].sha256"
+          got=$(shasum -a 256 "$zip[1]" | awk '{print $1}')
+          printf 'sha256 %s\n' "$got"
+          [[ $got == "$want" ]] || { printf 'sha256 differs from the .sha256 file / 與 .sha256 不符：%s\n' "$want"; exit 1 }
+          ditto -x -k "$zip[1]" "$RUNNER_TEMP/app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/app/LZFSE_UI.app"
+          printf -- '-- LC_RPATH\n'
+          otool -l "$RUNNER_TEMP/app/LZFSE_UI.app/Contents/MacOS/LZFSE_UI" | grep -A2 LC_RPATH || printf '(none)\n'
+          printf -- '-- linked / 連結\n'
+          otool -L "$RUNNER_TEMP/app/LZFSE_UI.app/Contents/MacOS/LZFSE_UI"
+      - name: Launch the packaged app / 啟動打包的 app
+        run: |
+          set -uo pipefail
+          bundle="$RUNNER_TEMP/app/LZFSE_UI.app"
+          libs="$RUNNER_TEMP/dyld.txt"
+          DYLD_PRINT_LIBRARIES=1 "$bundle/Contents/MacOS/LZFSE_UI" 2> "$libs" &
+          pid=$!
+          windows=0
+          for i in {1..120}; do
+            sleep 0.5
+            kill -0 $pid 2>/dev/null || { wait $pid; printf 'the app exited before its window appeared, status %s / 視窗出現前 app 就結束\n' "$?"; tail -n 20 "$libs"; exit 1 }
+            windows=$(osascript -l JavaScript -e "ObjC.import('CoreGraphics'); ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(\$.kCGWindowListOptionOnScreenOnly, 0))).filter(w => w.kCGWindowOwnerPID == $pid && w.kCGWindowLayer == 0).length")
+            (( windows > 0 )) && break
+          done
+          (( windows > 0 )) || { printf 'no on-screen window within 60 s / 60 秒內沒有螢幕上的視窗\n'; kill $pid; exit 1 }
+          printf 'on-screen windows of pid %s / 螢幕上的視窗：%s\n' $pid $windows
+          # Every image must come from the bundle or from macOS itself. Two sources: dyld's own list, and lsof's mapped
+          # files (shared-cache libraries never appear there individually, which is fine: those are macOS). An empty dyld
+          # list fails, so a macOS that ignores DYLD_PRINT_LIBRARIES cannot turn this into a pass by listing nothing.
+          # 每個映像必須來自 bundle 或 macOS 本身。兩個來源：dyld 自己的清單，與 lsof 的已對映檔案（shared cache 裡的程式庫
+          # 不會個別出現，這沒關係：那些屬於 macOS）。dyld 清單為空即失敗，所以忽略 DYLD_PRINT_LIBRARIES 的 macOS 不會因為
+          # 什麼都沒列出而變成通過。
+          images=(${(f)"$(sed -n 's/^dyld\[[0-9]*\]: //p' "$libs")"})
+          (( ${#images} > 0 )) || { printf 'DYLD_PRINT_LIBRARIES listed nothing / 沒有列出任何映像\n'; kill $pid; exit 1 }
+          mapped=(${(f)"$(lsof -a -p $pid -d txt -Fn | sed -n 's/^n//p')"})
+          bad=()
+          for f in $images; do
+            case $f in
+              "$bundle"/*) kind=bundle ;;
+              /System/*|/usr/lib/*) kind=system ;;
+              *) kind=ELSEWHERE; bad+=("$f") ;;
+            esac
+            printf 'dyld  %-10s %s\n' $kind "$f"
+          done
+          for f in $mapped; do
+            case $f in
+              "$bundle"/*) kind=bundle ;;
+              /System/*|/usr/lib/*|/private/var/db/dyld/*|/System/Volumes/Preboot/*) kind=system ;;
+              *) kind=ELSEWHERE; bad+=("$f") ;;
+            esac
+            printf 'lsof  %-10s %s\n' $kind "$f"
+          done
+          kill $pid; wait $pid
+          (( ${#bad} == 0 )) || { printf '%d image(s) loaded from outside the bundle and macOS / 個映像來自 bundle 與 macOS 以外\n' ${#bad}; exit 1 }
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: crash-reports-macos-packaged
+          path: ~/Library/Logs/DiagnosticReports
+          if-no-files-found: ignore
+
+  macos-debug:
+    name: ui macos-arm64 test build, no swift.org toolchain
+    needs: macos
+    runs-on: xcode-27
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - name: No swift.org toolchain / 沒有 swift.org 工具鏈
+        run: |
+          set -uo pipefail
+          printf 'xcrun swift: %s\n' "$(xcrun --find swift)"
+          bad=(/Library/Developer/Toolchains/*.xctoolchain(N) ~/Library/Developer/Toolchains/*.xctoolchain(N)
+               ${RUNNER_TOOL_CACHE:-/nonexistent}/swift*(N))
+          (( ${#bad} == 0 )) || { printf 'a swift.org toolchain is installed / 已安裝 swift.org 工具鏈：%s\n' "${bad[@]}"; exit 1 }
+      # test_ui.zsh, the action files and lzfse-cli.swift (its input data). / test_ui.zsh、動作檔與 lzfse-cli.swift（輸入資料）。
+      - uses: actions/checkout@v5
+      - name: Screen 1920x1080
+        run: |
+          brew install displayplacer
+          id=$(displayplacer list | awk '/Persistent screen id:/ {print $4; exit}')
+          displayplacer "id:$id res:1920x1080 scaling:off origin:(0,0) degree:0"
+      - uses: actions/download-artifact@v7
+        with:
+          name: ui-test-build-macos-arm64
+          path: ${{ runner.temp }}/testbuild
+      # Artifacts do not keep the executable bit. / artifact 不保留執行權限。
+      - name: Drive the UI with the action files / 以動作檔操作 UI
+        run: |
+          set -euo pipefail
+          tb=$RUNNER_TEMP/testbuild
+          chmod +x "$tb/LZFSE_UI" "$tb/lzfse"
+          ls -l "$tb"
+          zsh lzfse-ui/test_ui.zsh "$tb/LZFSE_UI" "$tb/lzfse" ui-logs
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ui-logs-macos-debug
+          path: ui-logs
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: crash-reports-macos-debug
+          path: ~/Library/Logs/DiagnosticReports
+          if-no-files-found: ignore
