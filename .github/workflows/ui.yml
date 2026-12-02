@@ -447,15 +447,29 @@ jobs:
         run: git config --global core.autocrlf false
       # test_ui.zsh, the action files and lzfse-cli.swift (its input data). / test_ui.zsh、動作檔與 lzfse-cli.swift（輸入資料）。
       - uses: actions/checkout@v5
-      # zsh only; no Swift steps. test_ui.zsh runs in the MSYS2 shell, where cygpath gives native paths. path-type
-      # inherit so ffmpeg is found; with no Swift on the runner there is nothing to inherit that could hide a DLL.
-      # 只裝 zsh，沒有任何 Swift 步驟。test_ui.zsh 在 MSYS2 shell 裡執行，由 cygpath 提供原生路徑。path-type inherit
-      # 讓 ffmpeg 找得到；runner 上沒有 Swift，繼承的 PATH 不會掩蓋缺少的 DLL。
+      # zsh only; no Swift steps. zsh is copied into Git Bash and test_ui.zsh runs there, as in the windows job: run from
+      # the MSYS2 shell instead (run 46897591931), test_ui.zsh's own temporary directory was gone after the first replay,
+      # so every later check compared against a missing input; the cause is not known (not reproduced with the scoop zsh
+      # port). path-type inherit so ffmpeg is found; with no Swift on the runner nothing inherited can hide a DLL.
+      # 只裝 zsh，沒有任何 Swift 步驟。與 windows job 相同，把 zsh 複製進 Git Bash，在那裡執行 test_ui.zsh：改從 MSYS2 shell
+      # 執行時（run 46897591931），test_ui.zsh 自己的暫存目錄在第一次重放後就消失，之後每項檢查都與不存在的輸入比對；原因
+      # 不明（scoop 的 zsh 移植版重現不出來）。path-type inherit 讓 ffmpeg 找得到；runner 上沒有 Swift，繼承的東西不會掩蓋
+      # 缺少的 DLL。
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MSYS
           path-type: inherit
           install: zsh
+      - name: Put zsh into Git Bash
+        shell: msys2 {0}
+        run: |
+          git_usr="$(cygpath -u 'C:\Program Files\Git\usr')"
+          cp -v /usr/bin/zsh*.exe "$git_usr/bin/"
+          for dll in $(ldd /usr/bin/zsh.exe | awk '/\/usr\/bin\// {print $3}'); do
+            [ -e "$git_usr/bin/${dll##*/}" ] || cp -v "$dll" "$git_usr/bin/"
+          done
+          cp -r /usr/lib/zsh "$git_usr/lib/"
+          cp -r /usr/share/zsh "$git_usr/share/"
       - name: Install the Windows App Runtime 2.6
         run: |
           $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
@@ -479,7 +493,7 @@ jobs:
           name: ui-test-build-windows-x86_64
           path: ${{ runner.temp }}\testbuild
       - name: Drive the UI with the action files / 以動作檔操作 UI
-        shell: msys2 {0}
+        shell: bash
         run: |
           tb=$(cygpath -u "$RUNNER_TEMP")/testbuild
           ls -l "$tb" "$tb/dist/LZFSE_UI_Win"
@@ -562,9 +576,17 @@ jobs:
           # 每個映像必須來自 bundle 或 macOS 本身。兩個來源：dyld 自己的清單，與 lsof 的已對映檔案（shared cache 裡的程式庫
           # 不會個別出現，這沒關係：那些屬於 macOS）。dyld 清單為空即失敗，所以忽略 DYLD_PRINT_LIBRARIES 的 macOS 不會因為
           # 什麼都沒列出而變成通過。
-          images=(${(f)"$(sed -n 's/^dyld\[[0-9]*\]: //p' "$libs")"})
+          # A dyld line is "dyld[<pid>]: <UUID> <path>"; it also prints lines such as "move loaded to delayed: X", which
+          # are not loads (run 46897591931 failed on both). lsof's txt set includes mapped data files (the ICU data, a
+          # logd cache), so only Mach-O files are classified.
+          # dyld 的行是「dyld[<pid>]: <UUID> <路徑>」；它也會印出「move loaded to delayed: X」這類不是載入的行（run
+          # 46897591931 兩者都誤判）。lsof 的 txt 包含已對映的資料檔（ICU 資料、logd 快取），所以只分類 Mach-O 檔。
+          images=(${(f)"$(sed -n 's/^dyld\[[0-9]*\]: <[^>]*> //p' "$libs")"})
           (( ${#images} > 0 )) || { printf 'DYLD_PRINT_LIBRARIES listed nothing / 沒有列出任何映像\n'; kill $pid; exit 1 }
-          mapped=(${(f)"$(lsof -a -p $pid -d txt -Fn | sed -n 's/^n//p')"})
+          mapped=()
+          for f in ${(f)"$(lsof -a -p $pid -d txt -Fn | sed -n 's/^n//p')"}; do
+            [[ $(file -b "$f") == Mach-O* ]] && mapped+=("$f")
+          done
           bad=()
           for f in $images; do
             case $f in
