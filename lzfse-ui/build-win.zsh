@@ -11,8 +11,8 @@
 #     ./build-win.zsh --help     # 本說明；不會轉交給 swift build / this text, not forwarded
 #
 # 需求 / Requirements:
-#   - Swift for Windows 工具鏈（已驗證 6.3.2，x86_64-windows-msvc）
-#     Swift for Windows toolchain (verified with 6.3.2, x86_64-windows-msvc)
+#   - Swift for Windows 工具鏈（已驗證 6.3.2，x86_64-windows-msvc；arm64 自 2026-12-09 由 ui.yml 建置）
+#     Swift for Windows toolchain (verified with 6.3.2, x86_64-windows-msvc; arm64 built by ui.yml since 2026-12-09)
 #     更正 2026-11-25：改由 helper_windows/swift_windows_env.zsh 選用最新安裝的版本，不再依賴繼承的
 #     PATH／SDKROOT；上面的 6.3.2 是當時驗證的版本，不是要求。
 #     CORRECTED 2026-11-25: the newest installed version is picked by helper_windows/swift_windows_env.zsh
@@ -57,6 +57,17 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 # 最新安裝的 Swift（PATH／SDKROOT），與 build-cli-win.zsh、release.zsh 相同。
 # The newest installed Swift (PATH/SDKROOT), as build-cli-win.zsh and release.zsh do.
 source "${PROJECT_ROOT}/helper_windows/swift_windows_env.zsh"
+# The target architecture, asked of the compiler: x86_64 or aarch64 (Windows arm64, added 2026-12-09). Not uname -m,
+# which reports the shell's own architecture, and an emulated x64 shell may run on an arm64 machine.
+# 目標架構，向編譯器詢問：x86_64 或 aarch64（Windows arm64，2026-12-09 加入）。不用 uname -m：它回報的是 shell 自己的
+# 架構，而 arm64 機器上可能跑著模擬的 x64 shell。
+SWIFT_TRIPLE="$(swiftc -print-target-info | sed -nE 's/.*"triple": *"([^"]+)".*/\1/p' | sed -n 1p)"
+case "${SWIFT_TRIPLE%%-*}" in
+    x86_64)  VS_LLVM_ARCH=x64 ;;
+    aarch64) VS_LLVM_ARCH=ARM64 ;;
+    *) echo "ERROR: unexpected Swift target '${SWIFT_TRIPLE}'" >&2; exit 1 ;;
+esac
+echo "Swift target / Swift 目標：${SWIFT_TRIPLE}"
 APP_NAME="LZFSE_UI_Win"
 BUILD_DIR="${SCRIPT_DIR}/.win-build"
 (( TEST_BUILD )) && BUILD_DIR="${SCRIPT_DIR}/.win-build-test"
@@ -192,7 +203,7 @@ swift_clang_major="$(clang --version | sed -nE '1s/.*clang version ([0-9]+)\..*/
 if [[ -n "$swift_clang_major" ]] && (( swift_clang_major < 22 )); then
     vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
     vs_root="$(MSYS2_ARG_CONV_EXCL='*' "$vswhere" -latest -products '*' -property installationPath | tr -d '\r' | sed -n 1p)"
-    vs_clang_dir="$(cygpath -u "$vs_root")/VC/Tools/Llvm/x64/bin"
+    vs_clang_dir="$(cygpath -u "$vs_root")/VC/Tools/Llvm/${VS_LLVM_ARCH}/bin"
     vs_clang_major=""
     if [ -x "$vs_clang_dir/clang.exe" ]; then
         vs_clang_major="$("$vs_clang_dir/clang.exe" --version | sed -nE '1s/.*clang version ([0-9]+)\..*/\1/p')"
@@ -233,8 +244,11 @@ fi
 # newest first; the two older paths are the native build system's (6.3.x). Measured 2026-11-25 with Swift 6.4.3.
 # Swift 6.4 的預設建置系統（swiftbuild）把產物寫在 .build/out/Products/<Config>-windows-x86_64，取最新的；後兩個較舊的
 # 路徑屬於 native 建置系統（6.3.x）。2026-11-25 以 Swift 6.4.3 實測。
-exe_candidates=( "${BUILD_DIR}"/.build/out/Products/*-windows-x86_64/"${APP_NAME}.exe"(N.om) )
-EXE_SRC="${exe_candidates[1]:-${BUILD_DIR}/.build/x86_64-unknown-windows-msvc/release/${APP_NAME}.exe}"
+# Any architecture's directory (2026-12-09): what swiftbuild names the arm64 one has not been seen yet, and a build
+# directory only ever holds this machine's.
+# 任何架構的目錄（2026-12-09）：swiftbuild 給 arm64 取的名稱還沒看過，而建置目錄只會有本機架構的產物。
+exe_candidates=( "${BUILD_DIR}"/.build/out/Products/*-windows-*/"${APP_NAME}.exe"(N.om) )
+EXE_SRC="${exe_candidates[1]:-${BUILD_DIR}/.build/${SWIFT_TRIPLE}/release/${APP_NAME}.exe}"
 [ -f "$EXE_SRC" ] || EXE_SRC="${BUILD_DIR}/.build/release/${APP_NAME}.exe"
 REL_DIR="$(dirname "$EXE_SRC")"
 

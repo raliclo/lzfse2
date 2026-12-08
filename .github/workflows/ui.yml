@@ -9,9 +9,11 @@
 # The runners, Swift setup, screen setup and Windows App Runtime steps are those of raliclo/swift-cross-ui's ci.yml,
 # where each was measured. x86_64 Windows and Linux, arm64 macOS only: macOS 27, which swift-cross-ui needs, has no
 # Intel Macs; Windows and Linux arm64 have not been tried. macos-x86_64-rosetta runs the x86_64 slice translated.
+# Updated 2026-12-09: the three Windows jobs now run for arm64 too, on windows-11-arm; Linux arm64 is still not tried.
 # runner、Swift、螢幕與 Windows App Runtime 的步驟取自 raliclo/swift-cross-ui 的 ci.yml，在那裡逐一量測過。目前只有
 # x86_64 的 Windows 與 Linux、arm64 的 macOS：swift-cross-ui 需要的 macOS 27 沒有 Intel Mac；Windows 與 Linux 的 arm64
 # 尚未試過。macos-x86_64-rosetta 以轉譯方式執行 x86_64 版。
+# 2026-12-09 補充：三個 Windows job 現在也在 windows-11-arm 上跑 arm64；Linux arm64 仍未試過。
 #
 # As release.yml: this only builds. publish.zsh downloads the artifacts of a tag's run and puts them on the release.
 # 與 release.yml 相同：這裡只負責建置。publish.zsh 下載 tag 那次執行的 artifact，放上 release。
@@ -213,10 +215,22 @@ jobs:
           path: ~/Library/Logs/DiagnosticReports
           if-no-files-found: ignore
 
+  # x86_64 and arm64 (arm64 added 2026-12-09). swift_arch and the vsdevenv arch must name the runner's own
+  # architecture: left at their x64 defaults on windows-11-arm, setup-swift installs an x64 toolchain that crashes
+  # (release.yml, multissh run 3). wasdk names the Windows App Runtime installer.
+  # x86_64 與 arm64（arm64 於 2026-12-09 加入）。swift_arch 與 vsdevenv 的 arch 必須是 runner 自己的架構：在 windows-11-arm
+  # 上維持 x64 預設值時，setup-swift 會裝上會崩潰的 x64 工具鏈（release.yml，multissh 第 3 次執行）。wasdk 指定 Windows App
+  # Runtime 安裝程式。
   windows:
-    name: ui windows-x86_64
-    runs-on: windows-latest
+    name: ui windows-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: windows-latest, swift_arch: amd64, vs_arch: amd64, wasdk: x64 }
+          - { arch: arm64,  runner: windows-11-arm, swift_arch: arm64, vs_arch: arm64, wasdk: arm64 }
     defaults:
       run:
         shell: bash
@@ -225,8 +239,11 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
       - uses: seanmiddleditch/gha-setup-vsdevenv@v5
+        with:
+          arch: ${{ matrix.vs_arch }}
       - uses: compnerd/gha-setup-swift@main
         with:
+          build_arch: ${{ matrix.swift_arch }}
           swift-version: swift-${{ env.SWIFT_VERSION }}-release
           swift-build: ${{ env.SWIFT_VERSION }}-RELEASE
       # zsh from MSYS2, run inside Git Bash: in MSYS2's own shell SwiftPM failed every clone (swift-cross-ui ci.yml).
@@ -249,8 +266,8 @@ jobs:
       - name: Install the Windows App Runtime 2.7
         shell: pwsh
         run: |
-          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
-          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe -OutFile $f
+          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-${{ matrix.wasdk }}.exe
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-${{ matrix.wasdk }}.exe -OutFile $f
           $sig = Get-AuthenticodeSignature $f
           "$($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
@@ -264,9 +281,17 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed: $LASTEXITCODE" }
             Join-Path $env:ChocolateyInstall 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
+      # Set-DisplayResolution is a Windows Server cmdlet; windows-11-arm is a Windows 11 image and may not have it.
+      # There the screen is left as it is and its size printed, so a replay that fails because of it can be told apart.
+      # Set-DisplayResolution 是 Windows Server 的 cmdlet；windows-11-arm 是 Windows 11 映像，可能沒有它。那時維持原本的
+      # 螢幕並印出尺寸，若重放因此失敗就分辨得出來。
       - name: Screen 1920x1080
         shell: pwsh
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        run: |
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
+          else { "Set-DisplayResolution is not available here / 此處沒有 Set-DisplayResolution" }
+          Add-Type -AssemblyName System.Windows.Forms
+          "screen / 螢幕：$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
       - name: Test build / 測試建置
         run: |
           export PATH="$PATH:/c/Program Files/LLVM/bin"
@@ -277,7 +302,7 @@ jobs:
       # 測試建置絕不能出貨。
       - uses: actions/upload-artifact@v6
         with:
-          name: ui-test-build-windows-x86_64
+          name: ui-test-build-windows-${{ matrix.arch }}
           path: |
             lzfse-ui/.win-build-test/dist
             lzfse-ui/.win-build-test/lzfse.exe
@@ -289,19 +314,19 @@ jobs:
           export PATH="$PATH:/c/Program Files/LLVM/bin"
           zsh lzfse-ui/build-win.zsh
           cd lzfse-ui/release
-          name="lzfse-ui-$(cat ../../VERSION)-windows-x86_64.zip"
+          name="lzfse-ui-$(cat ../../VERSION)-windows-${{ matrix.arch }}.zip"
           mv LZFSE_UI_Win.zip "$name"
           sha256sum "$name" > "$name.sha256"
           cat "$name.sha256"
       - uses: actions/upload-artifact@v6
         with:
-          name: lzfse-ui-windows-x86_64
+          name: lzfse-ui-windows-${{ matrix.arch }}
           path: lzfse-ui/release/lzfse-ui-*
           if-no-files-found: error
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ui-logs-windows
+          name: ui-logs-windows-${{ matrix.arch }}
           path: ui-logs
           if-no-files-found: warn
 
@@ -320,10 +345,16 @@ jobs:
   # - 存活不代表什麼：缺 DLL 時載入器的錯誤對話框會以該 exe 的名義一直開著，所以視窗標題必須是 app 自己的；
   # - DLL 從別處載入時「能開」仍會通過，所以每個已載入模組都依路徑分類。
   windows-packaged:
-    name: ui windows-x86_64 packaged, no Swift
+    name: ui windows-${{ matrix.arch }} packaged, no Swift
     needs: windows
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: windows-latest, wasdk: x64 }
+          - { arch: arm64,  runner: windows-11-arm, wasdk: arm64 }
     defaults:
       run:
         shell: pwsh
@@ -354,8 +385,8 @@ jobs:
               Sort-Object Name, Version | ForEach-Object { "{0,-50} {1,-14} {2}" -f $_.Name, $_.Version, $_.Architecture }
           }
           Show-Runtime "before install"
-          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
-          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe -OutFile $f
+          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-${{ matrix.wasdk }}.exe
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-${{ matrix.wasdk }}.exe -OutFile $f
           $sig = Get-AuthenticodeSignature $f
           "$($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
@@ -377,11 +408,11 @@ jobs:
           New-ItemProperty -Path $k -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
       - uses: actions/download-artifact@v7
         with:
-          name: lzfse-ui-windows-x86_64
+          name: lzfse-ui-windows-${{ matrix.arch }}
           path: ${{ runner.temp }}\pkg
       - name: Unzip / 解壓縮
         run: |
-          $zip = Get-ChildItem "$env:RUNNER_TEMP\pkg\lzfse-ui-*-windows-x86_64.zip"
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\pkg\lzfse-ui-*-windows-${{ matrix.arch }}.zip"
           $want = ((Get-Content "$($zip.FullName).sha256") -split '\s+')[0]
           $got = (Get-FileHash -Algorithm SHA256 $zip.FullName).Hash.ToLower()
           "sha256 $got"
@@ -437,7 +468,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: crash-dumps-windows-packaged
+          name: crash-dumps-windows-packaged-${{ matrix.arch }}
           path: ${{ runner.temp }}\dumps
           if-no-files-found: ignore
 
@@ -449,10 +480,16 @@ jobs:
   # build-win.zsh 漏放的執行期 DLL 會讓這裡的重放失敗，而不是經由工具鏈被找到。windows-packaged 檢查 release 建置本身；
   # 只有測試建置能被操作。
   windows-debug:
-    name: ui windows-x86_64 test build, no Swift
+    name: ui windows-${{ matrix.arch }} test build, no Swift
     needs: windows
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: windows-latest, wasdk: x64 }
+          - { arch: arm64,  runner: windows-11-arm, wasdk: arm64 }
     defaults:
       run:
         shell: pwsh
@@ -510,8 +547,8 @@ jobs:
               Sort-Object Name, Version | ForEach-Object { "{0,-50} {1,-14} {2}" -f $_.Name, $_.Version, $_.Architecture }
           }
           Show-Runtime "before install"
-          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
-          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe -OutFile $f
+          $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-${{ matrix.wasdk }}.exe
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-${{ matrix.wasdk }}.exe -OutFile $f
           $sig = Get-AuthenticodeSignature $f
           "$($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
@@ -530,11 +567,16 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed: $LASTEXITCODE" }
             Join-Path $env:ChocolateyInstall 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           }
+      # As in the windows job: windows-11-arm may lack Set-DisplayResolution. / 與 windows job 相同：windows-11-arm 可能沒有它。
       - name: Screen 1920x1080
-        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+        run: |
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1920 -Height 1080 -Force }
+          else { "Set-DisplayResolution is not available here / 此處沒有 Set-DisplayResolution" }
+          Add-Type -AssemblyName System.Windows.Forms
+          "screen / 螢幕：$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
       - uses: actions/download-artifact@v7
         with:
-          name: ui-test-build-windows-x86_64
+          name: ui-test-build-windows-${{ matrix.arch }}
           path: ${{ runner.temp }}\testbuild
       - name: Drive the UI with the action files / 以動作檔操作 UI
         shell: bash
@@ -545,7 +587,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: ui-logs-windows-debug
+          name: ui-logs-windows-debug-${{ matrix.arch }}
           path: ui-logs
           if-no-files-found: warn
 
@@ -650,6 +692,41 @@ jobs:
           done
           kill $pid; wait $pid
           (( ${#bad} == 0 )) || { printf '%d image(s) loaded from outside the bundle and macOS / 個映像來自 bundle 與 macOS 以外\n' ${#bad}; exit 1 }
+      # Resources. v0.2.2's zip (2026-12-09) holds no SwiftPM resource bundle: no target the app links declares
+      # resources, so nothing in it calls Bundle.module, whose failure is a fatalError at first use that a launch check
+      # would miss. If a dependency adds one, the generated accessor puts its fatalError text into the binary and this
+      # step fails, so the bundle's place inside the .app gets checked by running the code that loads it. A control
+      # package with one resource, built with Xcode's swift, must contain that text, or the search could never fail.
+      # The app's one resource is the icon Info.plist names; sips must be able to read it.
+      # 資源。v0.2.2 的 zip（2026-12-09）沒有任何 SwiftPM 資源 bundle：app 連結的 target 都沒有宣告資源，所以其中沒有東西
+      # 呼叫 Bundle.module——它失敗時是第一次使用才發生的 fatalError，啟動檢查看不到。若某個相依套件加入資源，產生的存取
+      # 程式碼會把它的 fatalError 文字放進執行檔，這一步就失敗，屆時要以實際執行載入它的程式碼來檢查 bundle 在 .app 裡的
+      # 位置。對照組是一個只有一項資源、以 Xcode 的 swift 建置的套件，它必須含有那段文字，否則這個搜尋永遠不可能失敗。
+      # app 唯一的資源是 Info.plist 指定的圖示；sips 必須讀得出來。
+      - name: Resources / 資源
+        run: |
+          set -uo pipefail
+          bundle="$RUNNER_TEMP/app/LZFSE_UI.app"
+          accessor='could not load resource bundle|unable to find bundle named'
+          ctl="$RUNNER_TEMP/resource-control"
+          mkdir -p "$ctl/Sources/control"
+          printf '%s\n' '// swift-tools-version: 5.9' 'import PackageDescription' \
+            'let package = Package(name: "control", targets: [.executableTarget(name: "control", resources: [.copy("r.txt")])])' \
+            > "$ctl/Package.swift"
+          printf 'x\n' > "$ctl/Sources/control/r.txt"
+          printf '%s\n' 'import Foundation' 'print(Bundle.module.bundlePath)' > "$ctl/Sources/control/main.swift"
+          xcrun swift build -c release --package-path "$ctl" || exit 1
+          control="$(xcrun swift build -c release --package-path "$ctl" --show-bin-path)/control"
+          printf 'control / 對照組：%s\n' "$(grep -Eao "$accessor" "$control" | sort -u | tr '\n' ' ')"
+          grep -Eaq "$accessor" "$control" || { printf 'the control has no accessor text, so the check below could not fail / 對照組沒有該文字，下方檢查不可能失敗\n'; exit 1 }
+          found=$(grep -Eac "$accessor" "$bundle/Contents/MacOS/LZFSE_UI")
+          printf 'resource-bundle accessors in the app / app 中的資源 bundle 存取程式碼：%s\n' "$found"
+          ls -la "$bundle/Contents/Resources"
+          (( found == 0 )) || { printf 'the app now loads a resource bundle; check that it is found inside the .app / app 現在會載入資源 bundle，請確認在 .app 內找得到\n'; exit 1 }
+          icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$bundle/Contents/Info.plist") || exit 1
+          f="$bundle/Contents/Resources/$icon"
+          [[ $f == *.icns ]] || f+=.icns
+          sips -g pixelWidth -g pixelHeight "$f" || { printf 'the icon Info.plist names cannot be read / 讀不出 Info.plist 指定的圖示：%s\n' "$f"; exit 1 }
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
