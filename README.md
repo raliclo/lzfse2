@@ -117,7 +117,7 @@ cd helper_windows
 # → helper_windows/release/lzfse-cli.zip
 ```
 
-**Execution requirements:** The GUI requires the installation of the **Windows App Runtime 2.6 (including the DDLM package)**; otherwise, it will not start (corrected 2026-12-01: this said 1.5, which applies to builds before 2026-11-05). For details on DDLM installation, features, and troubleshooting, see [lzfse-ui/README-UI-Win.md](lzfse-ui/README-UI-Win.md).
+**Execution requirements:** The GUI requires the installation of the **Windows App Runtime 2.7 (including the DDLM package)**; otherwise, it will not start (corrected 2026-12-01: this said 1.5, which applies to builds before 2026-11-05; corrected 2026-12-09: this said 2.6, but CI's runner image always carried the 2.7 framework, so 2.6 alone was never tested). For details on DDLM installation, features, and troubleshooting, see [lzfse-ui/README-UI-Win.md](lzfse-ui/README-UI-Win.md).
 
 ## Usage
 

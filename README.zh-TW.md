@@ -115,7 +115,7 @@ cd helper_windows
 # → helper_windows/release/lzfse-cli.zip
 ```
 
-**執行需求：** GUI 需安裝 **Windows App Runtime 2.6（含 DDLM 套件）**，否則無法啟動（2026-12-01 更正：原本寫 1.5，那適用於 2026-11-05 以前的建置）。DDLM 安裝、功能與疑難排解詳見 [lzfse-ui/README-UI-Win.md](lzfse-ui/README-UI-Win.md)。
+**執行需求：** GUI 需安裝 **Windows App Runtime 2.7（含 DDLM 套件）**，否則無法啟動（2026-12-01 更正：原本寫 1.5，那適用於 2026-11-05 以前的建置；2026-12-09 更正：原本寫 2.6，但 CI 的 runner 映像一直帶著 2.7 的框架，單獨的 2.6 從未被測過）。DDLM 安裝、功能與疑難排解詳見 [lzfse-ui/README-UI-Win.md](lzfse-ui/README-UI-Win.md)。
 
 ## 用法
 

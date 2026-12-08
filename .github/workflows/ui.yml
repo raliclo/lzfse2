@@ -246,11 +246,11 @@ jobs:
           done
           cp -r /usr/lib/zsh "$git_usr/lib/"
           cp -r /usr/share/zsh "$git_usr/share/"
-      - name: Install the Windows App Runtime 2.6
+      - name: Install the Windows App Runtime 2.7
         shell: pwsh
         run: |
           $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
-          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe -OutFile $f
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe -OutFile $f
           $sig = Get-AuthenticodeSignature $f
           "$($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
@@ -306,14 +306,14 @@ jobs:
           if-no-files-found: warn
 
   # The zip as a user gets it, on a runner where only what README-UI.md asks users to install is installed (the Windows
-  # App Runtime 2.6). Neither existing check covers this: the windows job drives the SCUI_DEBUG build, never the release
+  # App Runtime 2.7). Neither existing check covers this: the windows job drives the SCUI_DEBUG build, never the release
   # build in the zip, and its Swift toolchain on PATH would supply any runtime DLL the zip lacks. The release build takes
   # no -actionfile, so this checks that the app opens with its own DLLs; driving it stays with the windows job.
   # How to check, and what fooled earlier checks, came from swift-cross-ui and swift_tar (2026-12-02):
   # - staying alive proves nothing: a missing DLL leaves the loader's error dialog up under the exe's name, so the
   #   window title must be the app's own;
   # - "it opened" still passes when a DLL comes from somewhere else, so every loaded module is classified by path.
-  # 使用者拿到的 zip，在只裝了 README-UI.md 要求使用者安裝之物（Windows App Runtime 2.6）的 runner 上執行。既有的檢查都
+  # 使用者拿到的 zip，在只裝了 README-UI.md 要求使用者安裝之物（Windows App Runtime 2.7）的 runner 上執行。既有的檢查都
   # 涵蓋不到：windows job 操作的是 SCUI_DEBUG 建置，從未執行 zip 裡的 release 建置，而它 PATH 上的 Swift 工具鏈會補上 zip
   # 缺少的任何執行期 DLL。release 建置不收 -actionfile，所以這裡檢查的是 app 能以自己的 DLL 開啟；操作仍由 windows job 負責。
   # 檢查方式與先前被騙過的地方來自 swift-cross-ui 與 swift_tar（2026-12-02）：
@@ -337,14 +337,16 @@ jobs:
             if (Test-Path $d) { throw "a Swift installation exists / 存在 Swift 安裝：$d" }
           }
           exit 0
-      # The runtime packages are listed before and after the install. Run 46909918840 loaded its DLLs from
-      # Microsoft.WindowsAppRuntime.2_2.7.0.0 after installing 2.6.5: either the image already carried a newer runtime
-      # (then this is not the version README-UI.md asks users for) or that is how 2.6.5 names its package. The two lists
-      # tell which.
-      # 安裝前後各列一次執行期套件。run 46909918840 安裝 2.6.5 之後，DLL 來自 Microsoft.WindowsAppRuntime.2_2.7.0.0：
-      # 要嘛映像本來就帶著較新的執行期（那麼這裡測的就不是 README-UI.md 要求使用者安裝的版本），要嘛 2.6.5 的套件就是
-      # 這樣命名。兩份清單可以分辨是哪一種。
-      - name: Install the Windows App Runtime 2.6
+      # The runtime packages are listed before and after the install. Run 47954916380 showed the image already carries
+      # the Microsoft.WindowsAppRuntime.2 framework 2.7.0.0, so with 2.6.5 installed the app still loaded 2.7's DLLs and
+      # 2.6.5 alone was never tested. README-UI-Win.md therefore asks for 2.7, and every job installs 2.7.0 (the only
+      # 2.7 release, 2026-12-09). The app's bootstrap still asks for 2.6 (swift-winui, MAJORMINOR 0x00020006), so this
+      # also checks that a 2.7 DDLM satisfies it; a 2.6 DDLM left on the runner would hide that, hence the check below.
+      # 安裝前後各列一次執行期套件。run 47954916380 顯示映像本來就帶 Microsoft.WindowsAppRuntime.2 框架 2.7.0.0，所以裝了
+      # 2.6.5 的 app 仍載入 2.7 的 DLL，單獨的 2.6.5 從未被測過。因此 README-UI-Win.md 改為要求 2.7，各 job 一律安裝 2.7.0
+      # （2026-12-09 時唯一的 2.7 版）。app 的 bootstrap 仍要求 2.6（swift-winui，MAJORMINOR 0x00020006），所以這裡同時
+      # 驗證 2.7 的 DDLM 能滿足它；runner 上若殘留 2.6 的 DDLM 會掩蓋這點，故有下方的檢查。
+      - name: Install the Windows App Runtime 2.7
         run: |
           function Show-Runtime([string]$when) {
             "-- runtime packages $when / 執行期套件（$when）"
@@ -353,7 +355,7 @@ jobs:
           }
           Show-Runtime "before install"
           $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
-          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe -OutFile $f
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe -OutFile $f
           $sig = Get-AuthenticodeSignature $f
           "$($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
@@ -361,6 +363,10 @@ jobs:
           & $f --quiet
           if ($LASTEXITCODE -ne 0) { throw "installer exited $LASTEXITCODE" }
           Show-Runtime "after install"
+          $old = Get-AppxPackage -AllUsers | Where-Object { $_.Name -match 'WinAppRuntime|WindowsAppRuntime' -and $_.Version -match '^2\.6\.' }
+          if ($old) { throw "a 2.6 runtime package is present, so 2.7 alone is not what gets tested / 存在 2.6 執行期套件，測到的就不只是 2.7：$($old.PackageFullName -join ', ')" }
+          $ddlm = Get-AppxPackage -AllUsers | Where-Object { $_.Name -match '^Microsoft\.WinAppRuntime\.DDLM\.2\.7\.' }
+          if (-not $ddlm) { throw "no 2.7 DDLM after the install / 安裝後沒有 2.7 的 DDLM" }
       # A fail-fast crash (0xC0000409) otherwise leaves nothing to read. / 否則 fail-fast 當機（0xC0000409）不留任何東西。
       - name: Crash dumps / 當機傾印
         run: |
@@ -487,14 +493,16 @@ jobs:
           done
           cp -r /usr/lib/zsh "$git_usr/lib/"
           cp -r /usr/share/zsh "$git_usr/share/"
-      # The runtime packages are listed before and after the install. Run 46909918840 loaded its DLLs from
-      # Microsoft.WindowsAppRuntime.2_2.7.0.0 after installing 2.6.5: either the image already carried a newer runtime
-      # (then this is not the version README-UI.md asks users for) or that is how 2.6.5 names its package. The two lists
-      # tell which.
-      # 安裝前後各列一次執行期套件。run 46909918840 安裝 2.6.5 之後，DLL 來自 Microsoft.WindowsAppRuntime.2_2.7.0.0：
-      # 要嘛映像本來就帶著較新的執行期（那麼這裡測的就不是 README-UI.md 要求使用者安裝的版本），要嘛 2.6.5 的套件就是
-      # 這樣命名。兩份清單可以分辨是哪一種。
-      - name: Install the Windows App Runtime 2.6
+      # The runtime packages are listed before and after the install. Run 47954916380 showed the image already carries
+      # the Microsoft.WindowsAppRuntime.2 framework 2.7.0.0, so with 2.6.5 installed the app still loaded 2.7's DLLs and
+      # 2.6.5 alone was never tested. README-UI-Win.md therefore asks for 2.7, and every job installs 2.7.0 (the only
+      # 2.7 release, 2026-12-09). The app's bootstrap still asks for 2.6 (swift-winui, MAJORMINOR 0x00020006), so this
+      # also checks that a 2.7 DDLM satisfies it; a 2.6 DDLM left on the runner would hide that, hence the check below.
+      # 安裝前後各列一次執行期套件。run 47954916380 顯示映像本來就帶 Microsoft.WindowsAppRuntime.2 框架 2.7.0.0，所以裝了
+      # 2.6.5 的 app 仍載入 2.7 的 DLL，單獨的 2.6.5 從未被測過。因此 README-UI-Win.md 改為要求 2.7，各 job 一律安裝 2.7.0
+      # （2026-12-09 時唯一的 2.7 版）。app 的 bootstrap 仍要求 2.6（swift-winui，MAJORMINOR 0x00020006），所以這裡同時
+      # 驗證 2.7 的 DDLM 能滿足它；runner 上若殘留 2.6 的 DDLM 會掩蓋這點，故有下方的檢查。
+      - name: Install the Windows App Runtime 2.7
         run: |
           function Show-Runtime([string]$when) {
             "-- runtime packages $when / 執行期套件（$when）"
@@ -503,7 +511,7 @@ jobs:
           }
           Show-Runtime "before install"
           $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
-          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe -OutFile $f
+          Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe -OutFile $f
           $sig = Get-AuthenticodeSignature $f
           "$($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
@@ -511,6 +519,10 @@ jobs:
           & $f --quiet
           if ($LASTEXITCODE -ne 0) { throw "installer exited $LASTEXITCODE" }
           Show-Runtime "after install"
+          $old = Get-AppxPackage -AllUsers | Where-Object { $_.Name -match 'WinAppRuntime|WindowsAppRuntime' -and $_.Version -match '^2\.6\.' }
+          if ($old) { throw "a 2.6 runtime package is present, so 2.7 alone is not what gets tested / 存在 2.6 執行期套件，測到的就不只是 2.7：$($old.PackageFullName -join ', ')" }
+          $ddlm = Get-AppxPackage -AllUsers | Where-Object { $_.Name -match '^Microsoft\.WinAppRuntime\.DDLM\.2\.7\.' }
+          if (-not $ddlm) { throw "no 2.7 DDLM after the install / 安裝後沒有 2.7 的 DDLM" }
       - name: FFmpeg, for the screenshots / FFmpeg，供拍照使用
         run: |
           if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) {

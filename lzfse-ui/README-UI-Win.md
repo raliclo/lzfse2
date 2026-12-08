@@ -13,7 +13,17 @@ counterpart of the macOS `lzfse-ui.swift`.
 
 ## ⚠️ 執行需求 / Runtime Requirements
 
-### 1. Windows App Runtime 2.6（**必須含 DDLM**）/ Windows App Runtime 2.6 (**DDLM required**)
+### 1. Windows App Runtime 2.7（**必須含 DDLM**）/ Windows App Runtime 2.7 (**DDLM required**)
+
+> **更正 2026-12-09**：本節原本要求 2.6（安裝程式 2.6.5）。GitHub 的 Windows runner 映像本來就帶 2.7.0.0 的
+> `Microsoft.WindowsAppRuntime.2` 框架，所以 CI 裝了 2.6.5 之後 app 仍載入 2.7 的 DLL（run 47954916380），單獨的
+> 2.6.5 從未被測過。現在要求 2.7，`.github/workflows/ui.yml` 的 Windows job 一律安裝 2.7.0，並在有任何 2.6 套件時失敗。
+> 下方 2.6 的說明保留作為紀錄：swift-winui 仍請求 2.6，2.7 的 DDLM 能否滿足它由上述 CI 驗證。
+> **CORRECTED 2026-12-09**: this section required 2.6 (installer 2.6.5). GitHub's Windows runner image already
+> carries the `Microsoft.WindowsAppRuntime.2` framework 2.7.0.0, so with 2.6.5 installed the app still loaded 2.7's
+> DLLs (run 47954916380) and 2.6.5 alone was never tested. 2.7 is required now; the Windows jobs of
+> `.github/workflows/ui.yml` install 2.7.0 and fail if any 2.6 package is present. The 2.6 text below stays as the
+> record: swift-winui still requests 2.6, and that CI is what checks a 2.7 DDLM satisfies it.
 
 > **更正 2026-12-01**：本節原本寫 1.5（`0x00010005`、DDLM `5001.x`、`winget install Microsoft.WindowsAppRuntime.1.5`
 > 不夠）。那對 2026-11-05 以前的 swift-winui 才成立；之後的 bindings 以 Windows App SDK 2.6.5 建置，裝 1.5 已無法執行
@@ -39,7 +49,7 @@ including the **DDLM (Dynamic Dependency Lifetime Manager)** and not only the fr
 > prompt (`OnNoMatch_ShowUI` in swift-winui's `Initialize.swift`). With 1.5 a missing DDLM crashed at launch
 > (exit 132 / SIGILL, the `WARI_INIT_ERROR` above); **what a missing 2.6 DDLM looks like is not verified**.
 
-#### 檢查是否已安裝 2.6 runtime / Check whether the 2.6 runtime is installed
+#### 檢查是否已安裝 2.7 runtime / Check whether the 2.7 runtime is installed
 
 ```powershell
 Get-AppxPackage | Where-Object { $_.Name -match 'WinAppRuntime\.(DDLM|Main)\.2|WindowsAppRuntime\.2$' } |
@@ -53,26 +63,33 @@ A machine that runs the app (2026-12-01) lists, for x64, `Microsoft.WinAppRuntim
 `MicrosoftCorporationII.WinAppRuntime.Main.2` (2.6.5.0) and `Microsoft.WindowsAppRuntime.2` (2.7.0.0, the framework).
 Without the DDLM line, install it as below.
 
-#### 安裝 2.6 runtime（含 DDLM）/ Install the 2.6 runtime (incl. DDLM)
+> 2026-12-09：上段是 2.6 時期的紀錄。裝了 2.7 之後，應看到名稱以 `Microsoft.WinAppRuntime.DDLM.2.7.` 開頭的 DDLM。
+> 2026-12-09: the paragraph above is the 2.6-era record. With 2.7 installed, expect a DDLM whose name starts with
+> `Microsoft.WinAppRuntime.DDLM.2.7.`.
 
-使用 Microsoft 官方安裝程式，**以系統管理員執行**（版本固定為 2.6.5，與 swift-cross-ui 的 CI 相同；
-2026-12-01 確認網址有效，未在乾淨的機器上實際安裝）：
-Use Microsoft's installer, **run as Administrator** (pinned to 2.6.5, as swift-cross-ui's CI does; the URL was
-checked on 2026-12-01, an install on a clean machine was not):
+#### 安裝 2.7 runtime（含 DDLM）/ Install the 2.7 runtime (incl. DDLM)
+
+使用 Microsoft 官方安裝程式，**以系統管理員執行**（版本固定為 2.7.0，與本專案 CI 相同；2026-12-09 時
+`2.7/latest` 也指向同一個檔案）：
+Use Microsoft's installer, **run as Administrator** (pinned to 2.7.0, as this project's CI does; on 2026-12-09
+`2.7/latest` resolved to the same file):
 
 ```powershell
-# 下載官方 2.6.5 x64 安裝程式 / Download the official 2.6.5 x64 installer
+# 下載官方 2.7.0 x64 安裝程式 / Download the official 2.7.0 x64 installer
 Invoke-WebRequest -UseBasicParsing `
-  -Uri "https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe" `
-  -OutFile "$env:TEMP\WindowsAppRuntimeInstall-2.6.5-x64.exe"
+  -Uri "https://aka.ms/windowsappsdk/2.7/2.7.0/windowsappruntimeinstall-x64.exe" `
+  -OutFile "$env:TEMP\WindowsAppRuntimeInstall-2.7.0-x64.exe"
 
 # 以系統管理員執行（會跳 UAC，請按「是」）/ Run elevated (approve the UAC prompt)
-Start-Process "$env:TEMP\WindowsAppRuntimeInstall-2.6.5-x64.exe" `
+Start-Process "$env:TEMP\WindowsAppRuntimeInstall-2.7.0-x64.exe" `
   -ArgumentList "--quiet" -Verb RunAs -Wait
 ```
 
 安裝後再次以上方指令確認 DDLM 已出現。
 After installing, re-run the check above and confirm the DDLM appears.
+
+更正 2026-12-09：此處原本固定 2.6.5（網址 `https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe`）。
+CORRECTED 2026-12-09: this was pinned to 2.6.5 (`https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe`).
 
 ### 2. 不需安裝 Swift / Swift does not need to be installed
 
