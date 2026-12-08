@@ -337,15 +337,30 @@ jobs:
             if (Test-Path $d) { throw "a Swift installation exists / 存在 Swift 安裝：$d" }
           }
           exit 0
+      # The runtime packages are listed before and after the install. Run 46909918840 loaded its DLLs from
+      # Microsoft.WindowsAppRuntime.2_2.7.0.0 after installing 2.6.5: either the image already carried a newer runtime
+      # (then this is not the version README-UI.md asks users for) or that is how 2.6.5 names its package. The two lists
+      # tell which.
+      # 安裝前後各列一次執行期套件。run 46909918840 安裝 2.6.5 之後，DLL 來自 Microsoft.WindowsAppRuntime.2_2.7.0.0：
+      # 要嘛映像本來就帶著較新的執行期（那麼這裡測的就不是 README-UI.md 要求使用者安裝的版本），要嘛 2.6.5 的套件就是
+      # 這樣命名。兩份清單可以分辨是哪一種。
       - name: Install the Windows App Runtime 2.6
         run: |
+          function Show-Runtime([string]$when) {
+            "-- runtime packages $when / 執行期套件（$when）"
+            Get-AppxPackage -AllUsers | Where-Object { $_.Name -match 'WindowsAppRuntime|WinAppRuntime' } |
+              Sort-Object Name, Version | ForEach-Object { "{0,-50} {1,-14} {2}" -f $_.Name, $_.Version, $_.Architecture }
+          }
+          Show-Runtime "before install"
           $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
           Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe -OutFile $f
           $sig = Get-AuthenticodeSignature $f
           "$($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
+          "installer version / 安裝程式版本：$((Get-Item $f).VersionInfo.ProductVersion)"
           & $f --quiet
           if ($LASTEXITCODE -ne 0) { throw "installer exited $LASTEXITCODE" }
+          Show-Runtime "after install"
       # A fail-fast crash (0xC0000409) otherwise leaves nothing to read. / 否則 fail-fast 當機（0xC0000409）不留任何東西。
       - name: Crash dumps / 當機傾印
         run: |
@@ -401,9 +416,11 @@ jobs:
             if ($f.StartsWith($app, 'OrdinalIgnoreCase')) { $kind = "zip" }
             elseif ($f.StartsWith($pkgs, 'OrdinalIgnoreCase')) { $kind = "package" }
             elseif ($f.StartsWith($sys, 'OrdinalIgnoreCase')) {
-              # The VC++ runtime is on the runner image but not on every user's machine; listed so that can be decided.
-              # VC++ 執行期在 runner 映像上有，但不是每位使用者的機器都有；列出來以便決定。
-              $kind = if ($m.ModuleName -match '^(vcruntime|msvcp|concrt|vccorlib)') { "system VC++" } else { "system" }
+              # The VC++ redistributable is on the runner image but not on every user's machine; listed so that can be
+              # decided. Only its own names: msvcp_win.dll is part of Windows, and '^msvcp' flagged it (run 46909918840).
+              # VC++ 可轉散發套件在 runner 映像上有，但不是每位使用者的機器都有；列出來以便決定。只比對它自己的名稱：
+              # msvcp_win.dll 是 Windows 的一部分，'^msvcp' 曾把它標出來（run 46909918840）。
+              $kind = if ($m.ModuleName -match '^(vcruntime140(_1)?|msvcp140(_\w+)?|concrt140|vccorlib140)\.dll$') { "system VC++" } else { "system" }
             }
             else { $kind = "ELSEWHERE"; $bad += $f }
             "{0,-12} {1}" -f $kind, $f
@@ -470,15 +487,30 @@ jobs:
           done
           cp -r /usr/lib/zsh "$git_usr/lib/"
           cp -r /usr/share/zsh "$git_usr/share/"
+      # The runtime packages are listed before and after the install. Run 46909918840 loaded its DLLs from
+      # Microsoft.WindowsAppRuntime.2_2.7.0.0 after installing 2.6.5: either the image already carried a newer runtime
+      # (then this is not the version README-UI.md asks users for) or that is how 2.6.5 names its package. The two lists
+      # tell which.
+      # 安裝前後各列一次執行期套件。run 46909918840 安裝 2.6.5 之後，DLL 來自 Microsoft.WindowsAppRuntime.2_2.7.0.0：
+      # 要嘛映像本來就帶著較新的執行期（那麼這裡測的就不是 README-UI.md 要求使用者安裝的版本），要嘛 2.6.5 的套件就是
+      # 這樣命名。兩份清單可以分辨是哪一種。
       - name: Install the Windows App Runtime 2.6
         run: |
+          function Show-Runtime([string]$when) {
+            "-- runtime packages $when / 執行期套件（$when）"
+            Get-AppxPackage -AllUsers | Where-Object { $_.Name -match 'WindowsAppRuntime|WinAppRuntime' } |
+              Sort-Object Name, Version | ForEach-Object { "{0,-50} {1,-14} {2}" -f $_.Name, $_.Version, $_.Architecture }
+          }
+          Show-Runtime "before install"
           $f = Join-Path $env:RUNNER_TEMP WindowsAppRuntimeInstall-x64.exe
           Invoke-WebRequest -Uri https://aka.ms/windowsappsdk/2.6/2.6.5/windowsappruntimeinstall-x64.exe -OutFile $f
           $sig = Get-AuthenticodeSignature $f
           "$($sig.Status) $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") { throw "installer signature: $($sig.Status)" }
+          "installer version / 安裝程式版本：$((Get-Item $f).VersionInfo.ProductVersion)"
           & $f --quiet
           if ($LASTEXITCODE -ne 0) { throw "installer exited $LASTEXITCODE" }
+          Show-Runtime "after install"
       - name: FFmpeg, for the screenshots / FFmpeg，供拍照使用
         run: |
           if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) {
