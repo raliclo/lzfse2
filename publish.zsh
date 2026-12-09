@@ -101,7 +101,7 @@ if [[ $MODE == local ]]; then
 fi
 
 TAG=v$VERSION
-UI_ASSETS=(lzfse-ui-$VERSION-windows-x86_64.zip lzfse-ui-$VERSION-macos-arm64.zip lzfse-ui-$VERSION-linux-x86_64.tar.zst)
+UI_ASSETS=(lzfse-ui-$VERSION-windows-x86_64.zip lzfse-ui-$VERSION-windows-arm64.zip lzfse-ui-$VERSION-macos-arm64.zip lzfse-ui-$VERSION-linux-x86_64.tar.zst)
 # ---------------------------------------------------------------------
 # --github 1. Refuse before anything outward-facing.
 # --github 1. 在任何對外動作之前先拒絕。
