@@ -8,10 +8,12 @@
 #                                       接受但不作用：Linux 一律是靜態 musl 版
 # Picks lzfse-<version>-<plat>.tar.zst for linux-{x86_64,aarch64}-musl (fully static; Linux ships musl only, as
 # swift_tar), macos-{x86_64,arm64} or windows-{x86_64,arm64}, checks it against its .sha256, and copies lzfse (and, on
-# Windows, the Swift runtime DLLs) into <prefix>/bin. No Swift is needed. The executables are stripped.
+# Windows, the Swift runtime DLLs) into <prefix>/bin. No Swift is needed. The executables are stripped. From 0.2.3
+# the bundled full swift_tar goes to <prefix>/lib/lzfse/swift_tar, linked as <prefix>/bin/swift_tar off Windows.
 # 依 linux-{x86_64,aarch64}-musl（完全靜態；Linux 只出 musl 版，與 swift_tar 相同）、macos-{x86_64,arm64} 或
 # windows-{x86_64,arm64} 挑選 lzfse-<版本>-<平台>.tar.zst，以其 .sha256 驗證，再把 lzfse（Windows 上連同 Swift runtime
-# DLL）複製到 <prefix>/bin。不需要 Swift。執行檔皆已 strip。
+# DLL）複製到 <prefix>/bin。不需要 Swift。執行檔皆已 strip。自 0.2.3 起，隨附的 swift_tar 完整版放到
+# <prefix>/lib/lzfse/swift_tar，Windows 以外另在 <prefix>/bin/swift_tar 建立連結。
 # Needs curl, zstd and tar on PATH; the repository is public, so no login is needed.
 # 需要 PATH 上有 curl、zstd 與 tar；本 repository 是 public，不需要登入。
 
@@ -105,4 +107,22 @@ cp -f -- "$tmp/$stem/lzfse$exe" $tmp/$stem/*.dll(N) "$prefix/bin/"
 line=$("$prefix/bin/lzfse$exe" -version | tr -d '\r')
 [[ $line == "lzfse $VERSION "* ]] || die "the installed lzfse reports [$line], not $VERSION" "安裝的 lzfse 回報 [$line]，不是 $VERSION"
 print -r -- "$line"
+# swift_tar, the full build, rides along from 0.2.3 on; older archives have none. Its directory (binary, licences,
+# and on Windows its own Swift runtime DLLs) goes to <prefix>/lib/lzfse/swift_tar whole, so its DLLs never mix with
+# lzfse's in bin/. macOS and Linux get bin/swift_tar as a symlink into it; on Windows the path is printed instead.
+# swift_tar 完整版自 0.2.3 起隨附；較舊的封存沒有。它的目錄（執行檔、授權檔，Windows 上還有它自己的 Swift runtime
+# DLL）整個放到 <prefix>/lib/lzfse/swift_tar，它的 DLL 才不會與 bin/ 裡 lzfse 的混在一起。macOS 與 Linux 在
+# bin/swift_tar 建一個指向它的符號連結；Windows 則印出路徑。
+if [[ -d $tmp/$stem/swift_tar ]]; then
+  st_home=$prefix/lib/lzfse/swift_tar
+  rm -rf -- "$st_home"
+  mkdir -p -- "${st_home:h}"
+  cp -R -- "$tmp/$stem/swift_tar" "$st_home"
+  if [[ -n $exe ]]; then
+    print -r -- "swift_tar (full build) / swift_tar（完整版）：$st_home/swift_tar.exe"
+  else
+    ln -sf -- "$st_home/swift_tar" "$prefix/bin/swift_tar"
+    print -r -- "$("$prefix/bin/swift_tar" --version | head -1)"
+  fi
+fi
 [[ ":$PATH:" == *":$prefix/bin:"* ]] || print -r -- "Add $prefix/bin to PATH. / 請把 $prefix/bin 加入 PATH。"

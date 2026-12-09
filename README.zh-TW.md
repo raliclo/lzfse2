@@ -42,17 +42,25 @@ swiftc -O lzfse-cli.swift -o lzfse
 zsh install.zsh              # 最新版裝到 ~/.local/bin
 zsh install.zsh 0.2.0 --prefix /usr/local
 scoop install lzfse2/lzfse  # Windows（先 scoop bucket add lzfse2 https://github.com/raliclo/lzfse2）
+brew tap raliclo/lzfse2 https://github.com/raliclo/lzfse2 && brew trust raliclo/lzfse2
+brew install raliclo/lzfse2/lzfse   # macOS、Linux
 ```
+
+自 0.2.3 起，每份封存另附 `swift_tar/`：含 LZFSE 的 swift_tar 完整版（`.tar.lzfse`、`.tar.bvx3`，以及公開版的所有格式）。
+install.zsh 以 `<prefix>/bin/swift_tar` 連結它；brew 以 `swift_tar` 安裝它（因此 formula 與公開版 `raliclo/swift_tar/swift_tar`
+互斥）；scoop 加上 `swift_tar` shim，兩者都裝時會取代公開版的 shim。
 
 ### 發布正式版
 
 ```sh
+zsh swift_tar_full.zsh           # 先做：每份封存隨附的 swift_tar 完整版，輸出到 release/swift_tar-full/
+SWIFT_TAR_FULL=release/swift_tar-full/swift_tar-<V>-<plat>-full.tar.zst \
 zsh release.zsh                  # macOS、Windows：建置、strip、驗證、打包到 release/dist/<os>-<arch>/
 zsh release.zsh --musl           # Linux（在 Linux 上必須加）：靜態 musl 版，輸出到 release/dist/linux-<arch>-musl/
 zsh publish.zsh --local          # 同上，並說明 --github 會做什麼；不上傳
 zsh publish.zsh --github 0.2.0   # VERSION 須為 0.2.0，且須有 release-notes/v0.2.0.md；推送簽章的 tag v0.2.0，由 CI
                                  # 建置六個平台，檢查 artifact 後以你（你的 gh 登入）的身分建立 release，
-                                 # 再從公開網址驗證每個資產，最後改寫 bucket/lzfse.json
+                                 # 再從公開網址驗證每個資產，最後改寫 bucket/lzfse.json 與 Formula/lzfse.rb
 ```
 
 正式版的 `lzfse -version` 回報 `lzfse <版本> (<git describe> / <commit>) <os>-<arch>`，Linux 會在 arch 後加上 `-musl`

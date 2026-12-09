@@ -17,8 +17,12 @@
 # 上沒有 --musl 時本腳本拒絕執行。版本取自 VERSION；build id 是乾淨工作樹的 `git describe`，所以在 tag v<X.Y.Z> 上它是
 # `v<X.Y.Z> / <commit 前 8 碼>`。每個出貨的執行檔都 strip（只處理暫存區副本；release/lzfse 保留符號）。
 # 上傳是 publish.zsh 的事。
-# Env: SWIFT_STATIC_SDK (Linux: the swift-linux-musl directory), SWIFT_RUNTIME_DIR (Windows: …/Runtimes/<v>/usr/bin).
-# 環境變數：SWIFT_STATIC_SDK（Linux：swift-linux-musl 目錄）、SWIFT_RUNTIME_DIR（Windows：…/Runtimes/<v>/usr/bin）。
+# Env: SWIFT_STATIC_SDK (Linux: the swift-linux-musl directory), SWIFT_RUNTIME_DIR (Windows: …/Runtimes/<v>/usr/bin),
+# SWIFT_TAR_FULL (required: swift_tar-<V>-<plat>-full.tar.zst from swift_tar's `release.zsh --full`, shipped as
+# swift_tar/; swift_tar_full.zsh makes it).
+# 環境變數：SWIFT_STATIC_SDK（Linux：swift-linux-musl 目錄）、SWIFT_RUNTIME_DIR（Windows：…/Runtimes/<v>/usr/bin）、
+# SWIFT_TAR_FULL（必要：swift_tar 的 `release.zsh --full` 打出的 swift_tar-<版本>-<平台>-full.tar.zst，以 swift_tar/
+# 出貨；由 swift_tar_full.zsh 產生）。
 # Windows picks the newest installed Swift via helper_windows/swift_windows_env.zsh; SWIFT_RUNTIME_DIR still overrides
 # the runtime. / Windows 經 helper_windows/swift_windows_env.zsh 選用最新安裝的 Swift；SWIFT_RUNTIME_DIR 仍可覆寫 runtime。
 # The finished archive is checked by verify_archive.zsh, which runs the extracted copy; a refusal removes the archive.
@@ -282,6 +286,34 @@ if [[ $os == windows ]]; then
 fi
 
 # ---------------------------------------------------------------------
+# swift_tar, the full build (with LZFSE), rides along in swift_tar/ (the user's decision, 2026-12-09). It comes as
+# the archive swift_tar's `release.zsh --full` made for THIS platform, taken whole: its licences, and on Windows its
+# Swift runtime DLLs, stay beside its binary, apart from lzfse's own files, so nothing collides and lzfse.exe's
+# static-runtime check above still sees only lzfse's DLLs.
+# swift_tar 的完整版（含 LZFSE）放在 swift_tar/ 一起出貨（使用者 2026-12-09 的決定）。來源是 swift_tar 的
+# `release.zsh --full` 為**本平台**打出的封存，整份帶入：它的授權檔、以及 Windows 上它的 Swift runtime DLL，都留在它
+# 的執行檔旁，與 lzfse 自己的檔案分開，因此不會撞名，上面對 lzfse.exe 的靜態 runtime 檢查也仍只看到 lzfse 的 DLL。
+# ---------------------------------------------------------------------
+st_archive=${SWIFT_TAR_FULL:-}
+[[ -n $st_archive ]] || die "set SWIFT_TAR_FULL to swift_tar-<V>-$plat-full.tar.zst (swift_tar's release.zsh --full)" \
+                           "請把 SWIFT_TAR_FULL 設為 swift_tar-<版本>-$plat-full.tar.zst（swift_tar 的 release.zsh --full）"
+[[ -f $st_archive && -f $st_archive.sha256 ]] || die "$st_archive or its .sha256 is missing / 缺少 $st_archive 或其 .sha256"
+[[ ${st_archive:t} == swift_tar-*-$plat-full.tar.zst ]] || die "${st_archive:t} is not a full swift_tar for $plat" \
+                                                                "${st_archive:t} 不是 $plat 的完整版 swift_tar"
+st_sum=$(<$st_archive.sha256)
+[[ $(sha256_of "$st_archive") == ${st_sum%% *} ]] || die "${st_archive:t}: .sha256 disagrees / ${st_archive:t}：.sha256 不符"
+st_x=$B/swift_tar
+rm -rf -- "$st_x"; mkdir -p -- "$st_x"
+zstd -dqc -- "$st_archive" > "$st_x/.st.tar"
+tar -xf "$st_x/.st.tar" -C "$st_x"
+rm -f -- "$st_x/.st.tar"
+st_top=( $st_x/*(N) )
+(( ${#st_top} == 1 )) && [[ -f ${st_top[1]}/swift_tar$exe ]] || die "${st_archive:t} does not hold one directory with swift_tar$exe" \
+                                                                     "${st_archive:t} 裡不是一個含 swift_tar$exe 的目錄"
+cp -R -- "${st_top[1]}" "$stage/swift_tar"
+print -r -- "bundled / 已收錄：swift_tar/ from ${st_archive:t}"
+
+# ---------------------------------------------------------------------
 # Verify the STRIPPED copy, from inside the stage: it reports what release/ reports and round-trips data with
 # both engines, so a strip that broke it fails here rather than on a user's machine. On Windows it runs with only
 # the system directories on PATH, so every DLL it loads must come from the stage itself.
@@ -302,6 +334,8 @@ for algo in other3 bvx3; do
   cmp -s "$probe/in.txt" "$probe/out.$algo.txt" || die "$algo round trip differs from the input" "$algo 往返結果與輸入不同"
 done
 print -r -- "verified the stripped copy: -version, other3 and bvx3 round trips / 已驗證 strip 後的副本：-version、other3 與 bvx3 往返"
+# The bundled swift_tar is checked by verify_archive.zsh below, on the extracted archive.
+# 隨附的 swift_tar 由下方的 verify_archive.zsh 在解開後的封存上檢查。
 
 # ---------------------------------------------------------------------
 # Pack, then extract and compare. macOS's bsdtar stores xattrs/ACLs/flags as pax headers by default, which other

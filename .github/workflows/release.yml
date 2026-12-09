@@ -30,8 +30,10 @@ on:
     # 路徑過濾不套用在 tag 推送上，所以 tag 一定會建置。
     # release.zsh sources helper_windows/swift_windows_env.zsh and calls verify_archive.zsh, so both count.
     # release.zsh 會 source helper_windows/swift_windows_env.zsh 並呼叫 verify_archive.zsh，所以兩者都算。
+    # The bundled swift_tar is built at the swift_tar gitlink by swift_tar_full.yml, so those count too.
+    # 隨附的 swift_tar 由 swift_tar_full.yml 以 swift_tar 的 gitlink 建置，所以它們也算。
     paths: ["lzfse-cli.swift", "release.zsh", "verify_archive.zsh", "helper_windows/swift_windows_env.zsh", "VERSION",
-            ".github/workflows/release.yml"]
+            "swift_tar", "swift_tar_full.zsh", ".github/workflows/swift_tar_full.yml", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:
@@ -41,8 +43,14 @@ env:
   SWIFT_VERSION: "6.4.3"
 
 jobs:
+  # The full swift_tar each lzfse archive ships as swift_tar/ (the user's decision, 2026-12-09).
+  # 每份 lzfse 封存以 swift_tar/ 出貨的完整版 swift_tar（使用者 2026-12-09 的決定）。
+  swift_tar:
+    uses: ./.github/workflows/swift_tar_full.yml
+
   build:
     name: ${{ matrix.platform }}
+    needs: swift_tar
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     strategy:
@@ -123,11 +131,19 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      # Into release/, which .gitignore covers, so release.zsh still sees a clean tree (swift_tar_full.zsh writes there too).
+      # 放進 .gitignore 涵蓋的 release/，release.zsh 看到的工作樹仍然乾淨（swift_tar_full.zsh 也寫在那裡）。
+      - uses: actions/download-artifact@v7
+        with:
+          name: swift_tar-full-${{ matrix.platform }}
+          path: release/swift_tar-full
+
       - name: Build and package / 建置與打包
         if: runner.os != 'Windows'
         shell: bash
         run: |
           git config --global --add safe.directory "$PWD"
+          export SWIFT_TAR_FULL="$(ls release/swift_tar-full/swift_tar-*-full.tar.zst)"
           zsh release.zsh ${{ matrix.musl }}
 
       # llvm-strip and llvm-objdump live in C:\Program Files\LLVM\bin on the runner image. MSYS2's $HOME is not the
@@ -140,6 +156,7 @@ jobs:
         run: |
           export PATH="$PATH:/c/Program Files/LLVM/bin"
           export SWIFT_RUNTIME_DIR="$(cygpath -u "$LOCALAPPDATA")/Programs/Swift/Runtimes/$SWIFT_VERSION/usr/bin"
+          export SWIFT_TAR_FULL="$(ls release/swift_tar-full/swift_tar-*-full.tar.zst)"
           zsh release.zsh
 
       # The platform the binary reports must be the one this job builds; a mismatch would upload one platform under

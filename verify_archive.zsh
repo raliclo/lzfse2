@@ -5,10 +5,13 @@
 #   zsh verify_archive.zsh --help
 # Checks: the .sha256 beside it matches; the archive holds exactly one directory; the binary reports PLATFORM (when
 # given); `lzfse -test` prints at least one ✓ and no ✗; other3 and bvx3 round-trip 1.3 MB of text. On Windows the
-# binary runs with only System32 and the Windows directory on PATH, and the archive must hold no Swift runtime DLL.
+# binary runs with only System32 and the Windows directory on PATH, and the archive must hold no Swift runtime DLL
+# beside lzfse.exe. The bundled swift_tar/swift_tar (full build) round-trips --other3-fast and --zstd, and lzfse
+# decodes its .tar.lzfse to what swift_tar --cat gives.
 # 檢查：旁邊的 .sha256 相符；封存裡恰好一個目錄；執行檔回報 PLATFORM（有給時）；`lzfse -test` 至少印出一個 ✓、
 # 沒有任何 ✗；other3 與 bvx3 對 1.3 MB 文字往返一致。Windows 上執行檔以只含 System32 與 Windows 目錄的 PATH 執行，
-# 且封存裡不得有 Swift runtime DLL。
+# 且 lzfse.exe 旁不得有 Swift runtime DLL。隨附的 swift_tar/swift_tar（完整版）以 --other3-fast 與 --zstd 往返一致，
+# 且 lzfse 把它的 .tar.lzfse 解回的內容與 swift_tar --cat 相同。
 #
 # Why a second script: release.zsh verifies on the machine that built the archive, where Swift (and on Windows its
 # runtime) is installed. The CI job `verify` runs this on a fresh runner with no Swift at all, which is what a
@@ -29,7 +32,7 @@
 set -euo pipefail
 script_path="${0:A}"
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-  sed -n '2,28p' "$script_path" | sed 's/^# \{0,1\}//'
+  sed -n '2,31p' "$script_path" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 (( $# == 1 || $# == 2 )) || { printf 'usage: %s <archive.tar.zst> [PLATFORM]  (--help)\n' "${script_path:t}" >&2; exit 2 }
@@ -118,4 +121,28 @@ for algo in other3 bvx3; do
   cmp -s "$dir/in.txt" "$dir/out.$algo.txt" || die "$algo round trip differs from the input / $algo 往返結果與輸入不同"
 done
 printf 'ok: other3 and bvx3 round trips\n'
+
+# The bundled swift_tar (full build, with LZFSE): it starts with only its own directory to load from, and it
+# round-trips a folder as .tar.lzfse (the engine this archive is about) and as .tar.zst. Then the two tools must
+# agree: lzfse decodes swift_tar's .tar.lzfse payload back to the very tar that swift_tar --cat gives.
+# 隨附的 swift_tar（完整版，含 LZFSE）：只能從它自己的目錄載入也能啟動，並把一個資料夾以 .tar.lzfse（本封存的主角
+# 引擎）與 .tar.zst 往返。接著兩個工具必須一致：lzfse 把 swift_tar 的 .tar.lzfse 解回的 tar，與 swift_tar --cat 給的
+# 完全相同。
+[[ -f $dir/swift_tar/swift_tar$exe ]] || die "the archive has no swift_tar/swift_tar$exe / 封存裡沒有 swift_tar/swift_tar$exe"
+st() { ( cd -- "$dir" && PATH=$run_path "./swift_tar/swift_tar$exe" "$@" ) }
+st_line=$(st --version | tr -d '\r') || die "swift_tar --version exited non-zero / swift_tar --version 以非零結束"
+printf 'ok: %s\n' "${st_line%%$'\n'*}"
+mkdir -p -- "$dir/st_in"
+cp -- "$dir/in.txt" "$dir/st_in/in.txt"
+for kind in other3-fast:lzfse zstd:zst; do
+  flag=${kind%%:*} sfx=${kind##*:}
+  st -c --$flag -f st.tar.$sfx -C st_in in.txt || die "swift_tar -c --$flag failed / swift_tar -c --$flag 失敗"
+  rm -rf -- "$dir/st_out"; mkdir -p -- "$dir/st_out"
+  st -x -f st.tar.$sfx -C st_out || die "swift_tar -x of .tar.$sfx failed / swift_tar -x .tar.$sfx 失敗"
+  cmp -s "$dir/in.txt" "$dir/st_out/in.txt" || die "swift_tar --$flag round trip differs / swift_tar --$flag 往返結果不同"
+done
+st --cat -f st.tar.lzfse > "$dir/st_cat.tar" || die "swift_tar --cat failed / swift_tar --cat 失敗"
+run -decode -algo other3 -i st.tar.lzfse -o st_lzfse.tar || die "lzfse could not decode swift_tar's .tar.lzfse / lzfse 解不開 swift_tar 的 .tar.lzfse"
+cmp -s "$dir/st_cat.tar" "$dir/st_lzfse.tar" || die "lzfse and swift_tar --cat disagree on st.tar.lzfse / lzfse 與 swift_tar --cat 對 st.tar.lzfse 的結果不同"
+printf 'ok: swift_tar other3 and zstd round trips; lzfse decodes its .tar.lzfse\n'
 printf 'verified / 已驗證：%s\n' "${archive:t}"

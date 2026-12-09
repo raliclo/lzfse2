@@ -43,18 +43,27 @@ Linux ships musl only, as swift_tar does: a glibc build needs a glibc at least a
 zsh install.zsh              # the latest release into ~/.local/bin
 zsh install.zsh 0.2.0 --prefix /usr/local
 scoop install lzfse2/lzfse  # Windows (after scoop bucket add lzfse2 https://github.com/raliclo/lzfse2)
+brew tap raliclo/lzfse2 https://github.com/raliclo/lzfse2 && brew trust raliclo/lzfse2
+brew install raliclo/lzfse2/lzfse   # macOS, Linux
 ```
+
+From 0.2.3 each archive also carries `swift_tar/`: swift_tar's full build, with LZFSE (`.tar.lzfse`, `.tar.bvx3`,
+plus every format of the public build). install.zsh links it as `<prefix>/bin/swift_tar`, brew installs it as
+`swift_tar` (so the formula conflicts with `raliclo/swift_tar/swift_tar`, the public build), and scoop adds a
+`swift_tar` shim, replacing the public package's shim if both are installed.
 
 ### Making a release
 
 ```sh
+zsh swift_tar_full.zsh           # first: the full swift_tar each archive ships, into release/swift_tar-full/
+SWIFT_TAR_FULL=release/swift_tar-full/swift_tar-<V>-<plat>-full.tar.zst \
 zsh release.zsh                  # macOS, Windows: build, strip, verify, package into release/dist/<os>-<arch>/
 zsh release.zsh --musl           # Linux (required there): the static musl build, release/dist/linux-<arch>-musl/
 zsh publish.zsh --local          # the same, and say what --github would do; no upload
 zsh publish.zsh --github 0.2.0   # VERSION must say 0.2.0 and release-notes/v0.2.0.md must exist; push a signed tag
                                  # v0.2.0, CI builds six platforms, the artifacts are checked and the release is
                                  # created as you (your gh login), then every asset is verified from its public URL
-                                 # and bucket/lzfse.json rewritten
+                                 # and bucket/lzfse.json and Formula/lzfse.rb rewritten
 ```
 
 A release's `lzfse -version` reports `lzfse <version> (<git describe> / <commit>) <os>-<arch>`, with `-musl` after the
