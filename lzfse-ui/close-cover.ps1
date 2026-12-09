@@ -33,6 +33,33 @@ public static class TopWindows {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+  // What a click would hit: the root window under each point of a 12 x 9 grid over the primary screen, as
+  // -actionfile checks it. Run 48252857732 showed why: the CoreWindow that covered the app (pid 8012) never appeared
+  // in EnumWindows, yet -actionfile found it under its click points.
+  // 點擊會落到的視窗：主螢幕上 12 x 9 格點下的根視窗，與 -actionfile 的檢查方式相同。理由見 run 48252857732：蓋住 app
+  // 的 CoreWindow（pid 8012）從未出現在 EnumWindows 裡，-actionfile 卻在它的點擊位置下找到它。
+  public static List<object[]> AtPoints() {
+    var r = new List<object[]>();
+    var seen = new HashSet<IntPtr>();
+    int w = GetSystemMetrics(0), h = GetSystemMetrics(1);   // SM_CXSCREEN, SM_CYSCREEN
+    for (int i = 0; i < 12; i++) for (int j = 0; j < 9; j++) {
+      var p = new POINT { X = w * (2 * i + 1) / 24, Y = h * (2 * j + 1) / 18 };
+      var hw = WindowFromPoint(p);
+      if (hw == IntPtr.Zero) continue;
+      var root = GetAncestor(hw, 2);   // GA_ROOT
+      if (root == IntPtr.Zero) root = hw;
+      if (!seen.Add(root)) continue;
+      var c = new StringBuilder(256); GetClassName(root, c, 256);
+      var t = new StringBuilder(256); GetWindowText(root, t, 256);
+      uint pid; GetWindowThreadProcessId(root, out pid);
+      r.Add(new object[] { (int)pid, c.ToString(), false, t.ToString(), p.X + "," + p.Y });
+    }
+    return r;
+  }
   public static List<object[]> List() {
     var r = new List<object[]>();
     EnumWindows((h, l) => {
@@ -55,14 +82,24 @@ function Show-Windows([string]$when) {
     $n = (Get-Process -Id $w[0] -ErrorAction SilentlyContinue).ProcessName
     "{0,7} {1,-26} {2,-34} {3,-7} {4}" -f $w[0], $n, $w[1], $(if ($w[2]) { 'cloaked' } else { 'shown' }), $w[3]
   }
+  "-- under the screen's grid points $when / 螢幕格點下的視窗（$when）"
+  foreach ($w in [TopWindows]::AtPoints()) {
+    $n = (Get-Process -Id $w[0] -ErrorAction SilentlyContinue).ProcessName
+    "{0,7} {1,-26} {2,-34} at {3,-9} {4}" -f $w[0], $n, $w[1], $w[4], $w[3]
+  }
 }
 
 # The shell's own hosts own CoreWindows on every desktop; they are left alone.
 # 殼層自身的宿主在每個桌面上都擁有 CoreWindow，不動它們。
 $shell = 'explorer.exe', 'ShellExperienceHost.exe', 'StartMenuExperienceHost.exe', 'SearchHost.exe', 'TextInputHost.exe'
+# A cover is a CoreWindow outside the shell's hosts that is either listed as shown and uncloaked, or under a point a
+# click could hit. Each owning process is reported once.
+# 蓋住桌面者：殼層宿主以外的 CoreWindow，列舉時為顯示中且未被 cloak，或位於點擊可能落到的格點下。每個擁有行程只回報一次。
 function Get-Cover {
-  foreach ($w in [TopWindows]::List()) {
-    if ($w[1] -ne 'Windows.UI.Core.CoreWindow' -or $w[2]) { continue }
+  $pids = @{}
+  foreach ($w in @([TopWindows]::List()) + @([TopWindows]::AtPoints())) {
+    if ($w[1] -ne 'Windows.UI.Core.CoreWindow' -or $w[2] -or $pids.ContainsKey($w[0])) { continue }
+    $pids[$w[0]] = $true
     $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($w[0])"
     if ($p -and $p.Name -notin $shell) { $p }
   }
