@@ -292,80 +292,20 @@ jobs:
           else { "Set-DisplayResolution is not available here / 此處沒有 Set-DisplayResolution" }
           Add-Type -AssemblyName System.Windows.Forms
           "screen / 螢幕：$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
-      # windows-11-arm signs in to Windows 11's first-sign-in "Choose privacy settings for your device" screen, which
-      # covers the desktop: in run 48182561185 every click landed on it (class Windows.UI.Core.CoreWindow) and the action
-      # files stopped. The policy keeps it from coming back, and the process that owns it is ended.
-      # windows-11-arm 登入後停在 Windows 11 首次登入的「Choose privacy settings for your device」畫面，蓋住桌面：run
-      # 48182561185 中每次點擊都落在它上面（class Windows.UI.Core.CoreWindow），動作檔因此停止。以原則防止它再出現，並結束
-      # 擁有它的行程。
-      # CORRECTED 2026-12-09: this looked for CloudExperienceHost by process name and listed windows by MainWindowTitle.
-      # In run 48219275313 neither found anything, yet one process (pid 5500 in all four replays) still covered the app:
-      # a CoreWindow has no MainWindowTitle, and its owner was not named CloudExperienceHost. The top-level windows are
-      # now enumerated directly (user32), and the owner of any shown, uncloaked CoreWindow outside the shell's own hosts
-      # is ended. Cloaked matters: TextInputHost's CoreWindow is "visible" but cloaked on every Windows 11 desktop.
-      # 更正 2026-12-09：原本依行程名稱找 CloudExperienceHost，並以 MainWindowTitle 列視窗。run 48219275313 中兩者都沒找到
-      # 任何東西，卻仍有一個行程（四次重放都是 pid 5500）蓋住 app：CoreWindow 沒有 MainWindowTitle，擁有者也不叫
-      # CloudExperienceHost。現在直接（以 user32）列舉頂層視窗，凡是顯示中、未被 cloak、且不屬於殼層自身宿主的 CoreWindow，
-      # 就結束其擁有者。cloak 很重要：每個 Windows 11 桌面上 TextInputHost 的 CoreWindow 都是「可見」但被 cloak。
-      # The windows are listed before and after, so the log shows what covered the desktop. Written out here and in
-      # windows-debug: as a multi-line workflow env value (c2f34c8) it broke compnerd/gha-setup-swift, which re-exports
-      # every env value through GITHUB_ENV ("Invalid format", run 48196659953).
-      # 前後各列一次視窗，日誌就看得到是什麼蓋住桌面。這裡與 windows-debug 各寫一份：放成 workflow 的多行 env 值時
-      # （c2f34c8），compnerd/gha-setup-swift 會經由 GITHUB_ENV 重新匯出每個 env 值而失敗（「Invalid format」，run 48196659953）。
+      # windows-11-arm signs in to Windows 11's first-sign-in screens, which cover the desktop with a CoreWindow, so every
+      # click lands on it (runs 48182561185, 48219275313). lzfse-ui/close-cover.ps1 says how it finds and ends them; it
+      # runs here once and again in the background while the replays run, because in run 48247352015 the desktop was
+      # clear here and covered again 16 minutes later. A script file, not inline: inline it had to be written out twice,
+      # and as a multi-line workflow env value (c2f34c8) it broke compnerd/gha-setup-swift ("Invalid format", run
+      # 48196659953).
+      # windows-11-arm 登入後停在 Windows 11 的首次登入畫面，以 CoreWindow 蓋住桌面，每次點擊都落在它上面（run 48182561185、
+      # 48219275313）。lzfse-ui/close-cover.ps1 說明如何找出並結束它；這裡執行一次，重放期間再於背景執行，因為 run
+      # 48247352015 中這裡時桌面是乾淨的，16 分鐘後又被蓋住。寫成腳本檔而非內嵌：內嵌時得寫兩份，而放成 workflow 的多行
+      # env 值（c2f34c8）會讓 compnerd/gha-setup-swift 失敗（「Invalid format」，run 48196659953）。
       - name: Close the first-sign-in privacy screen / 關閉首次登入的隱私權設定畫面
         shell: pwsh
         run: |
-          Add-Type -TypeDefinition @'
-          using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
-          public static class TopWindows {
-            delegate bool EnumProc(IntPtr h, IntPtr l);
-            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
-            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-            [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
-            public static List<object[]> List() {
-              var r = new List<object[]>();
-              EnumWindows((h, l) => {
-                if (!IsWindowVisible(h)) return true;
-                var c = new StringBuilder(256); GetClassName(h, c, 256);
-                var t = new StringBuilder(256); GetWindowText(h, t, 256);
-                uint pid; GetWindowThreadProcessId(h, out pid);
-                int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0) cloaked = 0;   // 14 = DWMWA_CLOAKED
-                r.Add(new object[] { (int)pid, c.ToString(), cloaked != 0, t.ToString() });
-                return true;
-              }, IntPtr.Zero);
-              return r;
-            }
-          }
-          '@
-          function Show-Windows([string]$when) {
-            "-- visible top-level windows $when / 可見的頂層視窗（$when）"
-            foreach ($w in [TopWindows]::List()) {
-              $n = (Get-Process -Id $w[0] -ErrorAction SilentlyContinue).ProcessName
-              "{0,7} {1,-26} {2,-34} {3,-7} {4}" -f $w[0], $n, $w[1], $(if ($w[2]) { 'cloaked' } else { 'shown' }), $w[3]
-            }
-          }
-          # The shell's own hosts own CoreWindows on every desktop; they are left alone.
-          # 殼層自身的宿主在每個桌面上都擁有 CoreWindow，不動它們。
-          $shell = 'explorer.exe', 'ShellExperienceHost.exe', 'StartMenuExperienceHost.exe', 'SearchHost.exe', 'TextInputHost.exe'
-          function Get-Cover {
-            foreach ($w in [TopWindows]::List()) {
-              if ($w[1] -ne 'Windows.UI.Core.CoreWindow' -or $w[2]) { continue }
-              $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($w[0])"
-              if ($p.Name -notin $shell) { $p }
-            }
-          }
-          Show-Windows "before"
-          $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
-          New-Item -Path $k -Force | Out-Null
-          New-ItemProperty -Path $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
-          foreach ($p in Get-Cover) { "ending / 結束：{0} {1} {2}" -f $p.ProcessId, $p.Name, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
-          Start-Sleep -Seconds 3
-          Show-Windows "after"
-          $left = Get-Cover
-          if ($left) { throw "a shown CoreWindow is still there / 仍有顯示中的 CoreWindow：$(($left | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.Name }) -join ', ')" }
+          & ./lzfse-ui/close-cover.ps1
       - name: Test build / 測試建置
         run: |
           export PATH="$PATH:/c/Program Files/LLVM/bin"
@@ -381,8 +321,23 @@ jobs:
             lzfse-ui/.win-build-test/dist
             lzfse-ui/.win-build-test/lzfse.exe
           if-no-files-found: error
+      # close-cover.ps1 keeps ending covers in the background while the replays run (see the step that runs it first);
+      # the replays start only after its first pass, and its log is printed whatever the result.
+      # close-cover.ps1 在重放期間於背景持續結束蓋住桌面者（見先執行它的那一步）；重放在它第一輪之後才開始，結果如何都印出
+      # 它的日誌。
       - name: Drive the UI with the action files / 以動作檔操作 UI
-        run: zsh lzfse-ui/test_ui.zsh lzfse-ui/.win-build-test/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe lzfse-ui/.win-build-test/lzfse.exe ui-logs
+        run: |
+          mkdir -p ui-logs
+          stop="$(cygpath -u "$RUNNER_TEMP")/close-cover.stop"   # touched from Git Bash, tested from pwsh / Git Bash 建立、pwsh 檢查
+          pwsh -NoProfile -File lzfse-ui/close-cover.ps1 -WatchSeconds 1800 -StopFile "$(cygpath -w "$stop")" > ui-logs/close-cover.log 2>&1 &
+          watcher=$!
+          for i in {1..120}; do grep -q 'watching for' ui-logs/close-cover.log && break; sleep 1; done
+          rc=0
+          zsh lzfse-ui/test_ui.zsh lzfse-ui/.win-build-test/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe lzfse-ui/.win-build-test/lzfse.exe ui-logs || rc=$?
+          touch "$stop"
+          wait $watcher || echo "close-cover.ps1 exited $? / close-cover.ps1 以 $? 結束"
+          cat ui-logs/close-cover.log
+          exit $rc
       - name: Package / 打包
         run: |
           export PATH="$PATH:/c/Program Files/LLVM/bin"
@@ -648,60 +603,10 @@ jobs:
           else { "Set-DisplayResolution is not available here / 此處沒有 Set-DisplayResolution" }
           Add-Type -AssemblyName System.Windows.Forms
           "screen / 螢幕：$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
-      # As in the windows job, whose comment says why it is written out twice. / 與 windows job 相同；為何寫兩份見該處註解。
+      # As in the windows job; see its comment. / 與 windows job 相同，見該處註解。
       - name: Close the first-sign-in privacy screen / 關閉首次登入的隱私權設定畫面
         run: |
-          Add-Type -TypeDefinition @'
-          using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
-          public static class TopWindows {
-            delegate bool EnumProc(IntPtr h, IntPtr l);
-            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
-            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-            [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
-            public static List<object[]> List() {
-              var r = new List<object[]>();
-              EnumWindows((h, l) => {
-                if (!IsWindowVisible(h)) return true;
-                var c = new StringBuilder(256); GetClassName(h, c, 256);
-                var t = new StringBuilder(256); GetWindowText(h, t, 256);
-                uint pid; GetWindowThreadProcessId(h, out pid);
-                int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0) cloaked = 0;   // 14 = DWMWA_CLOAKED
-                r.Add(new object[] { (int)pid, c.ToString(), cloaked != 0, t.ToString() });
-                return true;
-              }, IntPtr.Zero);
-              return r;
-            }
-          }
-          '@
-          function Show-Windows([string]$when) {
-            "-- visible top-level windows $when / 可見的頂層視窗（$when）"
-            foreach ($w in [TopWindows]::List()) {
-              $n = (Get-Process -Id $w[0] -ErrorAction SilentlyContinue).ProcessName
-              "{0,7} {1,-26} {2,-34} {3,-7} {4}" -f $w[0], $n, $w[1], $(if ($w[2]) { 'cloaked' } else { 'shown' }), $w[3]
-            }
-          }
-          # The shell's own hosts own CoreWindows on every desktop; they are left alone.
-          # 殼層自身的宿主在每個桌面上都擁有 CoreWindow，不動它們。
-          $shell = 'explorer.exe', 'ShellExperienceHost.exe', 'StartMenuExperienceHost.exe', 'SearchHost.exe', 'TextInputHost.exe'
-          function Get-Cover {
-            foreach ($w in [TopWindows]::List()) {
-              if ($w[1] -ne 'Windows.UI.Core.CoreWindow' -or $w[2]) { continue }
-              $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($w[0])"
-              if ($p.Name -notin $shell) { $p }
-            }
-          }
-          Show-Windows "before"
-          $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
-          New-Item -Path $k -Force | Out-Null
-          New-ItemProperty -Path $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
-          foreach ($p in Get-Cover) { "ending / 結束：{0} {1} {2}" -f $p.ProcessId, $p.Name, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
-          Start-Sleep -Seconds 3
-          Show-Windows "after"
-          $left = Get-Cover
-          if ($left) { throw "a shown CoreWindow is still there / 仍有顯示中的 CoreWindow：$(($left | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.Name }) -join ', ')" }
+          & ./lzfse-ui/close-cover.ps1
       - uses: actions/download-artifact@v7
         with:
           name: ui-test-build-windows-${{ matrix.arch }}
@@ -711,7 +616,19 @@ jobs:
         run: |
           tb=$(cygpath -u "$RUNNER_TEMP")/testbuild
           ls -l "$tb" "$tb/dist/LZFSE_UI_Win"
-          zsh lzfse-ui/test_ui.zsh "$tb/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe" "$tb/lzfse.exe" ui-logs
+          # As in the windows job: covers are ended in the background while the replays run.
+          # 與 windows job 相同：重放期間於背景結束蓋住桌面者。
+          mkdir -p ui-logs
+          stop="$(cygpath -u "$RUNNER_TEMP")/close-cover.stop"   # touched from Git Bash, tested from pwsh / Git Bash 建立、pwsh 檢查
+          pwsh -NoProfile -File lzfse-ui/close-cover.ps1 -WatchSeconds 1800 -StopFile "$(cygpath -w "$stop")" > ui-logs/close-cover.log 2>&1 &
+          watcher=$!
+          for i in {1..120}; do grep -q 'watching for' ui-logs/close-cover.log && break; sleep 1; done
+          rc=0
+          zsh lzfse-ui/test_ui.zsh "$tb/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe" "$tb/lzfse.exe" ui-logs || rc=$?
+          touch "$stop"
+          wait $watcher || echo "close-cover.ps1 exited $? / close-cover.ps1 以 $? 結束"
+          cat ui-logs/close-cover.log
+          exit $rc
       - uses: actions/upload-artifact@v6
         if: always()
         with:
