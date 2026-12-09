@@ -1,0 +1,8 @@
+action,x,y,origin,button,key,micros,note,platform
+# Select Zstandard and compress. test_ui.zsh checks that swift_tar sees "zstd → tar" and that it opens to the input.
+# 選 Zstandard 後壓縮。test_ui.zsh 檢查 swift_tar 判定為「zstd → tar」，且解開後與輸入相同。
+sleep,,,,,,3000000,the first layout settles (see compress-other3.actions),macos|windows|gtk
+taplabel,,,,,Zstandard (.tar.zst),,select Zstandard,macos|windows|gtk
+sleep,,,,,,1000000,,macos|windows|gtk
+taplabel,,,,,Compress / 壓縮,,press Compress,macos|windows|gtk
+sleep,,,,,,3000000,let it finish,macos|windows|gtk

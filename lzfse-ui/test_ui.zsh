@@ -1,8 +1,12 @@
 #!/usr/bin/env zsh
-# test_ui.zsh <UI executable> <lzfse CLI> [log dir] | --help -- drive the UI with lzfse-ui/actions and check the files it writes.
-# test_ui.zsh <UI 執行檔> <lzfse CLI> [日誌目錄] | --help —— 以 lzfse-ui/actions 操作 UI，並檢查它寫出的檔案。
-#   zsh test_ui.zsh .cross-build-test/.build/release/LZFSE_UI ../release/lzfse
-#   zsh test_ui.zsh .win-build-test/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe .win-build-test/lzfse.exe
+# test_ui.zsh <UI executable> <swift_tar> <lzfse CLI> [log dir] | --help -- drive the UI with lzfse-ui/actions and check the files it writes.
+# test_ui.zsh <UI 執行檔> <swift_tar> <lzfse CLI> [日誌目錄] | --help —— 以 lzfse-ui/actions 操作 UI，並檢查它寫出的檔案。
+#   zsh test_ui.zsh .cross-build-test/.build/release/LZFSE_UI ../swift_tar/release/swift_tar ../release/lzfse
+#   zsh test_ui.zsh .win-build-test/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe swift_tar.exe .win-build-test/lzfse.exe
+# swift_tar must be built WITH LZFSE. The app runs it (passed in $LZFSE_UI_SWIFT_TAR), and this script uses it to open
+# what the app wrote. The lzfse CLI only makes the older UI's single-file .lzfse, which the app must still open.
+# swift_tar 必須含 LZFSE。app 執行它（經由 $LZFSE_UI_SWIFT_TAR 傳入），本腳本也用它打開 app 寫出的東西。lzfse CLI 只用來
+# 做出舊版 UI 的單檔 .lzfse，app 仍須能打開它。
 #   LZFSE_UI_SHOTS=1 zsh test_ui.zsh ...   also photograph the WHOLE SCREEN after each replay into the log dir (CI only:
 #                                          on a desk it captures whatever else is open)
 #                                          每次重放後另把**整個螢幕**拍進日誌目錄（僅供 CI：在一般桌面上會拍到其他視窗）
@@ -13,24 +17,24 @@
 # UI 必須是測試建置（SCUI_DEBUG=1：build-cross.zsh --test、build-win.zsh --test）；出貨建置沒有 -actionfile。需要一個
 # 沒有人在用的螢幕：點擊是真的，Windows 與 Linux 上會送到最前面的視窗。Linux CI 在 xvfb-run 與 openbox 下執行。
 #
-# What is checked is the file on disk, not the replay: "replayed" only says the input was sent. Each output is decoded
-# by the CLI, or compared byte for byte, so a button that did nothing fails here.
-# 檢查的是磁碟上的檔案，不是重放：「replayed」只表示輸入已送出。每個輸出都由 CLI 解開或逐位元組比對，所以沒有反應的
-# 按鈕會在這裡失敗。
+# What is checked is the file on disk, not the replay: "replayed" only says the input was sent. Each output is opened
+# by swift_tar, or compared byte for byte, so a button that did nothing fails here.
+# 檢查的是磁碟上的檔案，不是重放：「replayed」只表示輸入已送出。每個輸出都由 swift_tar 打開或逐位元組比對，所以沒有
+# 反應的按鈕會在這裡失敗。
 set -uo pipefail
 
 script_path="${0:A}"
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-  sed -n '2,19p' "$script_path" | sed 's/^# \{0,1\}//'
+  sed -n '2,23p' "$script_path" | sed 's/^# \{0,1\}//'
   exit 0
 fi
-(( $# == 2 || $# == 3 )) || { printf 'usage: %s <UI executable> <lzfse CLI> [log dir]  (--help)\n' "${script_path:t}" >&2; exit 2 }
-ui=${1:A} cli=${2:A}
-for f in "$ui" "$cli"; do [[ -x $f ]] || { printf 'not an executable: %s / 不是執行檔\n' "$f" >&2; exit 2 }; done
+(( $# == 3 || $# == 4 )) || { printf 'usage: %s <UI executable> <swift_tar> <lzfse CLI> [log dir]  (--help)\n' "${script_path:t}" >&2; exit 2 }
+ui=${1:A} st=${2:A} cli=${3:A}
+for f in "$ui" "$st" "$cli"; do [[ -x $f ]] || { printf 'not an executable: %s / 不是執行檔\n' "$f" >&2; exit 2 }; done
 actions=${script_path:h}/actions
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-logs=${3:-$work/logs}
+logs=${4:-$work/logs}
 mkdir -p "$logs"
 logs=${logs:A}
 
@@ -89,40 +93,69 @@ replay() {
   return 1
 }
 
-# decodes_to <name> <archive> <expected>: the CLI decodes the UI's archive to the original.
-# decodes_to <名稱> <封存> <原檔>：CLI 解開 UI 的封存後與原檔相同。
-decodes_to() {
-  if [[ ! -s $2 ]]; then bad "$1: no output file / 沒有輸出檔"; return; fi
-  "$cli" -decode -i "$(native "$2")" -o "$(native "$2.out")" </dev/null
-  if cmp -s "$2.out" "$3"; then ok "$1"; else bad "$1: decodes to something else / 解開後內容不同"; fi
+# The app finds swift_tar through this; a release build finds the copy beside it instead.
+# app 經由它找到 swift_tar；release 建置則用自己旁邊那一份。
+export LZFSE_UI_SWIFT_TAR="$(native "$st")"
+
+# opens_to <name> <archive> <codec> <member>: swift_tar identifies the UI's archive as <codec> → tar, and extracting
+# it gives <member> equal to the original (a file is compared byte for byte, a folder with diff -r).
+# opens_to <名稱> <封存> <codec> <成員>：swift_tar 判定 UI 的封存為 <codec> → tar，解開後 <成員> 與原物相同（檔案逐位元組
+# 比對，資料夾用 diff -r）。
+opens_to() {
+  local name=$1 archive=$2 codec=$3 member=$4 out=$2.x chain
+  if [[ ! -s $archive ]]; then bad "$name: no output file / 沒有輸出檔"; return; fi
+  chain=$("$st" --identify -f "$(native "$archive")" </dev/null)
+  [[ $chain == *": $codec → tar" ]] || { bad "$name: swift_tar sees [$chain], not $codec → tar / swift_tar 判定為 [$chain]"; return; }
+  mkdir -p "$out"
+  "$st" -x -f "$(native "$archive")" -C "$(native "$out")" </dev/null || { bad "$name: swift_tar -x failed / swift_tar -x 失敗"; return; }
+  if diff -r "$work/$member" "$out/$member" >/dev/null; then ok "$name"; else bad "$name: opens to something else / 解開後內容不同"; fi
 }
 
-replay compress-other3 compress-other3.actions --input "$(native "$work/in.txt")" --output "$(native "$work/a.txt.lzfse")"
-decodes_to "compress a file (other3) / 壓縮單檔（other3）" "$work/a.txt.lzfse" "$work/in.txt"
+replay compress-other3 compress-other3.actions --input "$(native "$work/in.txt")" --output "$(native "$work/a.tar.lzfse")"
+opens_to "compress a file (other3) / 壓縮單檔（other3）" "$work/a.tar.lzfse" lzfse in.txt
 
-replay compress-bvx3 compress-bvx3-optimal.actions --input "$(native "$work/in.txt")" --output "$(native "$work/b.txt.lzfse")"
-decodes_to "compress a file (bvx3 -optimal) / 壓縮單檔（bvx3 -optimal）" "$work/b.txt.lzfse" "$work/in.txt"
-# The same bytes the CLI writes with those options: both the algorithm and the toggle reached the encoder.
-# 與 CLI 以相同選項寫出的位元組一致：演算法與開關都確實傳到編碼器。
-"$cli" -encode -algo bvx3 -optimal -i "$(native "$work/in.txt")" -o "$(native "$work/cli.lzfse")" </dev/null
-if cmp -s "$work/cli.lzfse" "$work/b.txt.lzfse"; then ok "bvx3 -optimal equals the CLI's output / 與 CLI 輸出相同"
-else bad "bvx3 -optimal differs from the CLI's output / 與 CLI 輸出不同"; fi
+replay compress-bvx3 compress-bvx3-optimal.actions --input "$(native "$work/in.txt")" --output "$(native "$work/b.tar.bvx3")"
+opens_to "compress a file (bvx3 -optimal) / 壓縮單檔（bvx3 -optimal）" "$work/b.tar.bvx3" lzfse in.txt
+# The same bytes swift_tar writes with those options: both the algorithm and the toggle reached it.
+# 與 swift_tar 以相同選項寫出的位元組一致：演算法與開關都確實傳到它那裡。
+"$st" -c --bvx3-optimal -f "$(native "$work/st.tar.bvx3")" -C "$(native "$work")" in.txt </dev/null
+if cmp -s "$work/st.tar.bvx3" "$work/b.tar.bvx3"; then ok "bvx3 -optimal equals swift_tar's output / 與 swift_tar 輸出相同"
+else bad "bvx3 -optimal differs from swift_tar's output / 與 swift_tar 輸出不同"; fi
 
-if [[ -s $work/a.txt.lzfse ]]; then
-  replay decompress-file decompress.actions --decompress --input "$(native "$work/a.txt.lzfse")" --output "$(native "$work/outfile")"
-  if cmp -s "$work/outfile/a.txt" "$work/in.txt"; then ok "decompress a file / 解壓縮單檔"
-  else bad "decompress a file: no a.txt equal to the input / 沒有與輸入相同的 a.txt"; fi
+replay compress-zstd compress-zstd.actions --input "$(native "$work/in.txt")" --output "$(native "$work/c.tar.zst")"
+opens_to "compress a file (zstd) / 壓縮單檔（zstd）" "$work/c.tar.zst" zstd in.txt
+
+if [[ -s $work/a.tar.lzfse ]]; then
+  replay decompress-file decompress.actions --decompress --input "$(native "$work/a.tar.lzfse")" --output "$(native "$work/outfile")"
+  if cmp -s "$work/outfile/in.txt" "$work/in.txt"; then ok "decompress a file / 解壓縮單檔"
+  else bad "decompress a file: no in.txt equal to the input / 沒有與輸入相同的 in.txt"; fi
 fi
+# The other two codecs the app writes, opened by the app itself: what it detects must reach swift_tar -x too.
+# app 寫出的另外兩種編碼，再由 app 自己打開：它的判定也要讓 swift_tar -x 接手。
+for sfx in bvx3 zst; do
+  [[ $sfx == bvx3 ]] && src=b.tar.bvx3 || src=c.tar.zst
+  [[ -s $work/$src ]] || { bad "decompress $src: no such archive / 沒有 $src"; continue; }
+  replay decompress-$sfx decompress.actions --decompress --input "$(native "$work/$src")" --output "$(native "$work/out$sfx")"
+  if cmp -s "$work/out$sfx/in.txt" "$work/in.txt"; then ok "decompress $src / 解壓縮 $src"
+  else bad "decompress $src: no in.txt equal to the input / 沒有與輸入相同的 in.txt"; fi
+done
 
-replay compress-folder compress-other3.actions --input "$(native "$work/folder")" --output "$(native "$work/folder.lzfse")"
-if [[ -s $work/folder.lzfse ]]; then
-  replay decompress-folder decompress.actions --decompress --input "$(native "$work/folder.lzfse")" --output "$(native "$work/outdir")"
+# An older UI's single-file .lzfse is a bare LZFSE stream, no tar: the app must write it out as one file (--cat).
+# 舊版 UI 的單檔 .lzfse 是沒有 tar 的 LZFSE 串流：app 必須把它寫成一個檔案（--cat）。
+"$cli" -encode -algo other3 -i "$(native "$work/in.txt")" -o "$(native "$work/old.txt.lzfse")" </dev/null
+replay decompress-legacy decompress.actions --decompress --input "$(native "$work/old.txt.lzfse")" --output "$(native "$work/outlegacy")"
+if cmp -s "$work/outlegacy/old.txt" "$work/in.txt"; then ok "decompress an older UI's .lzfse / 解壓縮舊版 UI 的 .lzfse"
+else bad "decompress an older UI's .lzfse: no old.txt equal to the input / 沒有與輸入相同的 old.txt"; fi
+
+replay compress-folder compress-other3.actions --input "$(native "$work/folder")" --output "$(native "$work/folder.tar.lzfse")"
+if [[ -s $work/folder.tar.lzfse ]]; then
+  replay decompress-folder decompress.actions --decompress --input "$(native "$work/folder.tar.lzfse")" --output "$(native "$work/outdir")"
   if diff -r "$work/folder" "$work/outdir/folder"; then ok "compress and extract a folder / 壓縮並解開資料夾"
   else bad "the extracted folder differs / 解開的資料夾不同"; fi
 else bad "compress a folder: no output file / 壓縮資料夾：沒有輸出檔"; fi
 
 mkdir -p "$work/none"
-replay switch-mode switch-mode.actions --input "$(native "$work/a.txt.lzfse")" --output "$(native "$work/none/x")"
+replay switch-mode switch-mode.actions --input "$(native "$work/a.tar.lzfse")" --output "$(native "$work/none/x")"
 left=( "$work/none"/*(N) )
 if (( ${#left} == 0 )); then ok "switching the mode clears the output / 切換模式會清除輸出路徑"
 else bad "switching the mode wrote ${left[*]} / 切換模式後寫出了檔案"; fi

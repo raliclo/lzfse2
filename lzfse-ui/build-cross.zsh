@@ -11,6 +11,10 @@
 # Linux 為 lzfse-ui-<VERSION>-linux-<arch>.tar.zst；各附 .sha256。
 # Needs: Swift 6.4; macOS 27 or later (swift-cross-ui's own minimum); Linux: GTK 4.22 development files, zstd.
 # 需求：Swift 6.4；macOS 27 以上（swift-cross-ui 的下限）；Linux：GTK 4.22 開發檔、zstd。
+# Packaging also needs SWIFT_TAR=<path>: a swift_tar built WITH LZFSE (swift_tar/compile_tar.zsh, or
+# compile_tar-linux.zsh), which the app runs for all its work and which ships beside the executable.
+# 打包另需 SWIFT_TAR=<路徑>：一份**含 LZFSE** 的 swift_tar（swift_tar/compile_tar.zsh 或 compile_tar-linux.zsh），
+# app 的所有工作都交給它，它也隨執行檔一起出貨。
 # Windows uses build-win.zsh. The two generate the same Package.swift apart from the Windows linker settings.
 # Windows 用 build-win.zsh。兩者產生的 Package.swift 除了 Windows 的連結設定外相同。
 #
@@ -22,7 +26,7 @@ set -euo pipefail
 
 script_path="${0:A}"
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
-  sed -n '2,20p' "$script_path" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$script_path" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 test_build=0
@@ -47,8 +51,7 @@ build="$ui/.cross-build"
 target="$build/Sources/$app"
 rm -rf "$build/Sources"
 mkdir -p "$target"
-# As build-win.zsh: the trailing runCLI() is not valid beside @main. / 同 build-win.zsh：結尾的 runCLI() 不能與 @main 並存。
-grep -v '^runCLI()$' "$root/lzfse-cli.swift" > "$target/lzfse-cli.swift"
+# The app holds no codec since 2026-12-09: it runs swift_tar. / 自 2026-12-09 起 app 不含 codec，改為執行 swift_tar。
 cp "$ui/lzfse-ui-win.swift" "$target/"
 cat > "$build/Package.swift" <<EOF
 // swift-tools-version: 6.0
@@ -89,6 +92,15 @@ if (( test_build )); then
   exit 0
 fi
 
+# The swift_tar to ship must carry LZFSE: the public build refuses --other3-fast, and an app bundling it would fail
+# on its default algorithm. Its help text is read whole rather than piped into grep -q (SIGPIPE under pipefail).
+# 要出貨的 swift_tar 必須含 LZFSE：公開版不認得 --other3-fast，附上它的 app 用預設演算法就會失敗。說明文字整份讀入
+# 再比對，不接 grep -q（pipefail 下的 SIGPIPE）。
+swift_tar=${SWIFT_TAR:-}
+[[ -n $swift_tar && -x $swift_tar ]] || { printf 'SWIFT_TAR must name a swift_tar built with LZFSE (got: %s) / SWIFT_TAR 必須指向含 LZFSE 的 swift_tar\n' "$swift_tar" >&2; exit 1; }
+help=$("$swift_tar" --help 2>&1)
+[[ $help == *--other3-fast* ]] || { printf '%s has no LZFSE (the public build?) / %s 不含 LZFSE（公開版？）\n' "$swift_tar" "$swift_tar" >&2; exit 1; }
+
 stem="lzfse-ui-$version-$os-$arch"
 out="$ui/release"
 stage="$build/dist"
@@ -119,6 +131,10 @@ if [[ $os == macos ]]; then
 </plist>
 EOF
   strip "$contents/MacOS/$app"
+  # swift_tar beside the app's executable, signed on its own first: signing the bundle does not sign a nested tool.
+  # swift_tar 放在 app 執行檔旁邊，先單獨簽章：簽 bundle 不會順帶簽到其中的工具。
+  cp "$swift_tar" "$contents/MacOS/swift_tar"
+  codesign --force --sign - "$contents/MacOS/swift_tar"
   codesign --force --sign - "$stage/$app.app"
   codesign --verify --deep --strict "$stage/$app.app"
   package="$out/$stem.zip"
@@ -126,7 +142,7 @@ EOF
   ditto -c -k --keepParent "$stage/$app.app" "$package"
 else
   mkdir -p "$stage/$stem"
-  cp "$exe" "$ui/AppIcon.png" "$root/LICENSE" "$stage/$stem/"
+  cp "$exe" "$swift_tar" "$ui/AppIcon.png" "$root/LICENSE" "$stage/$stem/"
   for resources in "$products"/*.(resources|bundle)(N/); do cp -R "$resources" "$stage/$stem/"; done
   strip --strip-all "$stage/$stem/$app"
   package="$out/$stem.tar.zst"

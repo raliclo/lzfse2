@@ -27,10 +27,11 @@
 #     CORRECTED 2026-11-25: every later build needs the network too: `swift package update` runs first, which is
 #     what brings in develop's latest commit.
 #
-# 本腳本依使用者選擇：將 lzfse-cli 當函式庫 import，
-# 並以 grep -v 移除 lzfse-cli.swift 結尾的 runCLI() 呼叫後一起編入同一個 target。
-# Per the chosen approach: import lzfse-cli as a library, stripping the trailing
-# runCLI() call from lzfse-cli.swift with grep -v before compiling it into the target.
+#   - SWIFT_TAR=<path>：一份**含 LZFSE** 的 swift_tar.exe（swift_tar/compile_tar-win.zsh）。app 的所有工作都交給它，
+#     它與它匯入的 runtime DLL 一起放進 zip。2026-12-09 起如此；之前 lzfse-cli.swift 編入 app，另附 lzfse.exe。
+#     SWIFT_TAR=<path>: a swift_tar.exe built WITH LZFSE (swift_tar/compile_tar-win.zsh). The app runs it for all its
+#     work, and it goes into the zip with the runtime DLLs it imports. So since 2026-12-09; before, lzfse-cli.swift
+#     was compiled into the app and lzfse.exe shipped beside it.
 
 set -e
 
@@ -42,9 +43,15 @@ script_path="${0:A}"
 # 置於一切之前，尤其是置於把 "$@" 轉交給 `swift build` 之前：若無此分支，`--help`
 # 會被轉交給 SwiftPM，後者會先建立套件骨架並開始建置，之後才輸出任何內容。
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
-    sed -n '3,33p' "$script_path" | sed 's/^# \{0,1\}//'
+    sed -n '3,34p' "$script_path" | sed 's/^# \{0,1\}//'
     exit 0
 fi
+# Checked before the long build, not after it. Its help text is read whole rather than piped into grep -q.
+# 在漫長的建置之前檢查，而不是之後。說明文字整份讀入再比對，不接 grep -q。
+SWIFT_TAR_EXE="${SWIFT_TAR:-}"
+[[ -n $SWIFT_TAR_EXE && -x $SWIFT_TAR_EXE ]] || { echo "ERROR: SWIFT_TAR must name a swift_tar.exe built with LZFSE (got: '${SWIFT_TAR_EXE}') / SWIFT_TAR 必須指向含 LZFSE 的 swift_tar.exe" >&2; exit 1; }
+swift_tar_help="$("$SWIFT_TAR_EXE" --help 2>&1)"
+[[ $swift_tar_help == *--other3-fast* ]] || { echo "ERROR: ${SWIFT_TAR_EXE} has no LZFSE (the public build?) / 不含 LZFSE（公開版？）" >&2; exit 1; }
 TEST_BUILD=0
 if [[ "${1:-}" == "--test" ]]; then
     TEST_BUILD=1
@@ -136,11 +143,8 @@ else
     echo "Warning: AppIcon.png or llvm-rc.exe not found; using default Windows exe icon."
 fi
 
-# 2. 移除 lzfse-cli.swift 結尾的 runCLI()，當函式庫編入
-#    Strip the trailing runCLI() from lzfse-cli.swift and compile it as a library
-grep -v '^runCLI()$' "${PROJECT_ROOT}/lzfse-cli.swift" > "${TARGET_DIR}/lzfse-cli.swift"
-
-# 3. 複製 UI 原始碼 / Copy the UI source
+# 2–3. 複製 UI 原始碼；自 2026-12-09 起 app 不含 codec，lzfse-cli.swift 不再編入。
+#      Copy the UI source; since 2026-12-09 the app holds no codec, so lzfse-cli.swift is no longer compiled in.
 cp "${SCRIPT_DIR}/lzfse-ui-win.swift" "${TARGET_DIR}/lzfse-ui-win.swift"
 
 # 4. 產生 Package.swift（依使用者指定的 moreSwift/swift-cross-ui fork）
@@ -252,26 +256,8 @@ EXE_SRC="${exe_candidates[1]:-${BUILD_DIR}/.build/${SWIFT_TRIPLE}/release/${APP_
 [ -f "$EXE_SRC" ] || EXE_SRC="${BUILD_DIR}/.build/release/${APP_NAME}.exe"
 REL_DIR="$(dirname "$EXE_SRC")"
 
-# 6a. Build the companion CLI so the packaged Equivalent Command can use .\lzfse.exe.
-#     建置隨附的 CLI，供打包後的 Equivalent Command 使用 .\lzfse.exe。
-#     CORRECTED 2026-12-01: this called helper_windows/compile.bat, which installs its result over
-#     helper_windows/lzfse.exe -- a tracked file, so every UI build left the repository modified. The same compile
-#     (swiftc -O, Swift chosen by swift_windows_env.zsh) now writes into .win-build, which git ignores; compile.bat
-#     stays the benchmark rounds' tool. History: until 2026-11-25 the call ran `cmd.exe /d /c "compile.bat < NUL"`,
-#     MSYS rewrote /d and /c into paths, nothing was compiled, and a -f check passed on an lzfse.exe from 2026-08-15.
-#     Here a failed swiftc stops the script (set -e, pipefail) and the old exe is removed first.
-#     更正 2026-12-01：原本呼叫 helper_windows/compile.bat，它會把結果裝到 helper_windows/lzfse.exe——那是追蹤中的檔案，
-#     所以每次建置 UI 都會弄髒 repo。現在以相同的編譯（swiftc -O，Swift 由 swift_windows_env.zsh 選定）寫進 git 忽略的
-#     .win-build；compile.bat 仍供效能量測輪次使用。沿革：2026-11-25 以前執行 `cmd.exe /d /c "compile.bat < NUL"`，
-#     MSYS 把 /d 與 /c 改寫成路徑，什麼都沒編譯，-f 檢查卻因 2026-08-15 的 lzfse.exe 而通過。這裡 swiftc 失敗就會停止
-#     （set -e、pipefail），並先刪除舊的 exe。
-#     -static-stdlib as in compile.bat and release.zsh; the three LNK4217 warnings are explained in release.zsh.
-#     -static-stdlib 與 compile.bat、release.zsh 相同；三個 LNK4217 警告的原因見 release.zsh。
-CLI_EXE="${BUILD_DIR}/lzfse.exe"
-echo ""
-echo "Building companion CLI lzfse.exe..."
-rm -f "$CLI_EXE"
-swiftc -O -static-stdlib "${PROJECT_ROOT}/lzfse-cli.swift" -o "$CLI_EXE" 2>&1 | tee -a "$LOG"
+# 6a. The companion lzfse.exe is no longer built here (2026-12-09): the app runs swift_tar.exe, checked at the top.
+#     隨附的 lzfse.exe 不再在此建置（2026-12-09）：app 執行的是開頭檢查過的 swift_tar.exe。
 
 STAGE="${BUILD_DIR}/dist/${APP_NAME}"
 rm -rf "${BUILD_DIR}/dist"
@@ -290,7 +276,7 @@ mkdir -p "$STAGE"
 #     tries .resources before .bundle, so shipping both would load the wrong one (swift-cross-ui, 2026-11-06: a 1.5
 #     .resources made a 2.6.5 app ask for the wrong runtime). dist/ is rebuilt each time, so no stale other name.
 cp "$REL_DIR/${APP_NAME}.exe" "$STAGE/"
-cp "$CLI_EXE" "$STAGE/"
+cp "$SWIFT_TAR_EXE" "$STAGE/swift_tar.exe"
 cp "$ICON_ICO" "$STAGE/"
 cp "$REL_DIR/SwiftJava.dll" "$STAGE/" 2>/dev/null || true
 RES_DIR=""
@@ -300,15 +286,15 @@ done
 [ -n "$RES_DIR" ] || { echo "ERROR: no swift-winui_CWinAppSDK.bundle or .resources beside ${EXE_SRC}" >&2; exit 1; }
 cp -r "$RES_DIR" "$STAGE/"
 
-# The Swift and VC++ runtime DLLs the app and the CLI import, followed transitively, so the zip runs on a machine
+# The Swift and VC++ runtime DLLs the app and swift_tar import, followed transitively, so the zip runs on a machine
 # without Swift (until 2026-12-01 it did not: the app alone imports some fifteen Swift DLLs). The same walk as
 # release.zsh: only what the Swift runtime directory holds; the rest are Windows system DLLs.
-# app 與 CLI 匯入的 Swift 與 VC++ runtime DLL，遞移追蹤，讓 zip 在沒裝 Swift 的機器上也能執行（2026-12-01 以前不行：
-# 光是 app 就匯入十幾個 Swift DLL）。走訪方式同 release.zsh：只收 Swift runtime 目錄裡有的，其餘是 Windows 系統 DLL。
+# app 與 swift_tar 匯入的 Swift 與 VC++ runtime DLL，遞移追蹤，讓 zip 在沒裝 Swift 的機器上也能執行（2026-12-01 以前
+# 不行：光是 app 就匯入十幾個 Swift DLL）。走訪方式同 release.zsh：只收 Swift runtime 目錄裡有的，其餘是 Windows 系統 DLL。
 RT_BIN="${SWIFT_RUNTIME_DIR:-${swift_windows_runtime_bin:-}}"
 [ -f "$RT_BIN/swiftCore.dll" ] || { echo "ERROR: no Swift runtime directory (swift_windows_env.zsh)" >&2; exit 1; }
 typeset -A seen=()
-typeset -a queue=("$STAGE/${APP_NAME}.exe" "$STAGE/lzfse.exe")
+typeset -a queue=("$STAGE/${APP_NAME}.exe" "$STAGE/swift_tar.exe")
 while (( ${#queue} )); do
     current=${queue[1]}; shift queue
     # Captured first: inside the for word list an objdump failure would read as "no imports".
@@ -342,7 +328,7 @@ rm -f "$ZIP"
 echo ""
 echo "✓ Build complete!"
 echo "Package:    ${ZIP}"
-echo "  contents: ${APP_NAME}/ { ${APP_NAME}.exe, AppIcon.ico, lzfse.exe, $(basename "$RES_DIR")/, ${#seen} runtime DLLs }"
+echo "  contents: ${APP_NAME}/ { ${APP_NAME}.exe, AppIcon.ico, swift_tar.exe, $(basename "$RES_DIR")/, ${#seen} runtime DLLs }"
 echo "Build log:  ${LOG}"
 echo ""
 echo "解壓後執行 ${APP_NAME}/${APP_NAME}.exe 即可測試。"
