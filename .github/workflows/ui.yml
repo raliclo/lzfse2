@@ -43,27 +43,6 @@ env:
   SWIFT_VERSION: "6.4.3"
   # A screenshot after each action file, uploaded with the logs (ui-logs-*). / 每個動作檔之後拍一張，與日誌一起上傳。
   LZFSE_UI_SHOTS: "1"
-  # PowerShell for the two Windows jobs that click: one copy, used as `run: ${{ env.CLOSE_OOBE }}`. It lists the
-  # windows before and after so the log shows what covered the desktop, and fails if CloudExperienceHost survives.
-  # 給兩個會點擊的 Windows job 用的 PowerShell，只有一份，以 `run: ${{ env.CLOSE_OOBE }}` 使用。前後各列一次視窗，日誌
-  # 就看得到是什麼蓋住桌面；CloudExperienceHost 沒被結束就失敗。
-  CLOSE_OOBE: |
-    function Show-Windows([string]$when) {
-      "-- windows $when / 視窗（$when）"
-      Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "{0,7} {1,-28} {2}" -f $_.Id, $_.ProcessName, $_.MainWindowTitle }
-    }
-    function Get-Oobe {
-      Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'CloudExperienceHostBroker.exe', 'UserOOBEBroker.exe' -or ($_.Name -eq 'WWAHost.exe' -and $_.CommandLine -match 'CloudExperienceHost') }
-    }
-    Show-Windows "before"
-    $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
-    New-Item -Path $k -Force | Out-Null
-    New-ItemProperty -Path $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
-    foreach ($p in Get-Oobe) { "ending / 結束：{0} {1}" -f $p.ProcessId, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
-    Start-Sleep -Seconds 3
-    Show-Windows "after"
-    $left = Get-Oobe
-    if ($left) { throw "CloudExperienceHost is still running / CloudExperienceHost 仍在執行：$($left.ProcessId -join ', ')" }
 
 jobs:
   linux:
@@ -319,9 +298,30 @@ jobs:
       # windows-11-arm 登入後停在 Windows 11 首次登入的「Choose privacy settings for your device」畫面，蓋住桌面：run
       # 48182561185 中每次點擊都落在它上面（class Windows.UI.Core.CoreWindow），動作檔因此停止。它是 CloudExperienceHost；
       # 以原則防止它再出現，並結束它的行程。
+      # The windows are listed before and after, so the log shows what covered the desktop. Written out here and in
+      # windows-debug: as a multi-line workflow env value (c2f34c8) it broke compnerd/gha-setup-swift, which re-exports
+      # every env value through GITHUB_ENV ("Invalid format", run 48196659953).
+      # 前後各列一次視窗，日誌就看得到是什麼蓋住桌面。這裡與 windows-debug 各寫一份：放成 workflow 的多行 env 值時
+      # （c2f34c8），compnerd/gha-setup-swift 會經由 GITHUB_ENV 重新匯出每個 env 值而失敗（「Invalid format」，run 48196659953）。
       - name: Close the first-sign-in privacy screen / 關閉首次登入的隱私權設定畫面
         shell: pwsh
-        run: ${{ env.CLOSE_OOBE }}
+        run: |
+          function Show-Windows([string]$when) {
+            "-- windows $when / 視窗（$when）"
+            Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "{0,7} {1,-28} {2}" -f $_.Id, $_.ProcessName, $_.MainWindowTitle }
+          }
+          function Get-Oobe {
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'CloudExperienceHostBroker.exe', 'UserOOBEBroker.exe' -or ($_.Name -eq 'WWAHost.exe' -and $_.CommandLine -match 'CloudExperienceHost') }
+          }
+          Show-Windows "before"
+          $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
+          foreach ($p in Get-Oobe) { "ending / 結束：{0} {1}" -f $p.ProcessId, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
+          Start-Sleep -Seconds 3
+          Show-Windows "after"
+          $left = Get-Oobe
+          if ($left) { throw "CloudExperienceHost is still running / CloudExperienceHost 仍在執行：$($left.ProcessId -join ', ')" }
       - name: Test build / 測試建置
         run: |
           export PATH="$PATH:/c/Program Files/LLVM/bin"
@@ -604,9 +604,25 @@ jobs:
           else { "Set-DisplayResolution is not available here / 此處沒有 Set-DisplayResolution" }
           Add-Type -AssemblyName System.Windows.Forms
           "screen / 螢幕：$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
-      # As in the windows job. / 與 windows job 相同。
+      # As in the windows job, whose comment says why it is written out twice. / 與 windows job 相同；為何寫兩份見該處註解。
       - name: Close the first-sign-in privacy screen / 關閉首次登入的隱私權設定畫面
-        run: ${{ env.CLOSE_OOBE }}
+        run: |
+          function Show-Windows([string]$when) {
+            "-- windows $when / 視窗（$when）"
+            Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "{0,7} {1,-28} {2}" -f $_.Id, $_.ProcessName, $_.MainWindowTitle }
+          }
+          function Get-Oobe {
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'CloudExperienceHostBroker.exe', 'UserOOBEBroker.exe' -or ($_.Name -eq 'WWAHost.exe' -and $_.CommandLine -match 'CloudExperienceHost') }
+          }
+          Show-Windows "before"
+          $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
+          foreach ($p in Get-Oobe) { "ending / 結束：{0} {1}" -f $p.ProcessId, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
+          Start-Sleep -Seconds 3
+          Show-Windows "after"
+          $left = Get-Oobe
+          if ($left) { throw "CloudExperienceHost is still running / CloudExperienceHost 仍在執行：$($left.ProcessId -join ', ')" }
       - uses: actions/download-artifact@v7
         with:
           name: ui-test-build-windows-${{ matrix.arch }}
