@@ -43,6 +43,27 @@ env:
   SWIFT_VERSION: "6.4.3"
   # A screenshot after each action file, uploaded with the logs (ui-logs-*). / 每個動作檔之後拍一張，與日誌一起上傳。
   LZFSE_UI_SHOTS: "1"
+  # PowerShell for the two Windows jobs that click: one copy, used as `run: ${{ env.CLOSE_OOBE }}`. It lists the
+  # windows before and after so the log shows what covered the desktop, and fails if CloudExperienceHost survives.
+  # 給兩個會點擊的 Windows job 用的 PowerShell，只有一份，以 `run: ${{ env.CLOSE_OOBE }}` 使用。前後各列一次視窗，日誌
+  # 就看得到是什麼蓋住桌面；CloudExperienceHost 沒被結束就失敗。
+  CLOSE_OOBE: |
+    function Show-Windows([string]$when) {
+      "-- windows $when / 視窗（$when）"
+      Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "{0,7} {1,-28} {2}" -f $_.Id, $_.ProcessName, $_.MainWindowTitle }
+    }
+    function Get-Oobe {
+      Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'CloudExperienceHostBroker.exe', 'UserOOBEBroker.exe' -or ($_.Name -eq 'WWAHost.exe' -and $_.CommandLine -match 'CloudExperienceHost') }
+    }
+    Show-Windows "before"
+    $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+    New-Item -Path $k -Force | Out-Null
+    New-ItemProperty -Path $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
+    foreach ($p in Get-Oobe) { "ending / 結束：{0} {1}" -f $p.ProcessId, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
+    Start-Sleep -Seconds 3
+    Show-Windows "after"
+    $left = Get-Oobe
+    if ($left) { throw "CloudExperienceHost is still running / CloudExperienceHost 仍在執行：$($left.ProcessId -join ', ')" }
 
 jobs:
   linux:
@@ -292,6 +313,15 @@ jobs:
           else { "Set-DisplayResolution is not available here / 此處沒有 Set-DisplayResolution" }
           Add-Type -AssemblyName System.Windows.Forms
           "screen / 螢幕：$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+      # windows-11-arm signs in to Windows 11's first-sign-in "Choose privacy settings for your device" screen, which
+      # covers the desktop: in run 48182561185 every click landed on it (class Windows.UI.Core.CoreWindow) and the action
+      # files stopped. It is CloudExperienceHost; the policy keeps it from coming back and its processes are ended.
+      # windows-11-arm 登入後停在 Windows 11 首次登入的「Choose privacy settings for your device」畫面，蓋住桌面：run
+      # 48182561185 中每次點擊都落在它上面（class Windows.UI.Core.CoreWindow），動作檔因此停止。它是 CloudExperienceHost；
+      # 以原則防止它再出現，並結束它的行程。
+      - name: Close the first-sign-in privacy screen / 關閉首次登入的隱私權設定畫面
+        shell: pwsh
+        run: ${{ env.CLOSE_OOBE }}
       - name: Test build / 測試建置
         run: |
           export PATH="$PATH:/c/Program Files/LLVM/bin"
@@ -574,6 +604,9 @@ jobs:
           else { "Set-DisplayResolution is not available here / 此處沒有 Set-DisplayResolution" }
           Add-Type -AssemblyName System.Windows.Forms
           "screen / 螢幕：$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
+      # As in the windows job. / 與 windows job 相同。
+      - name: Close the first-sign-in privacy screen / 關閉首次登入的隱私權設定畫面
+        run: ${{ env.CLOSE_OOBE }}
       - uses: actions/download-artifact@v7
         with:
           name: ui-test-build-windows-${{ matrix.arch }}
