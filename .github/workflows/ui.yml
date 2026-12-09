@@ -294,10 +294,19 @@ jobs:
           "screen / 螢幕：$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds)"
       # windows-11-arm signs in to Windows 11's first-sign-in "Choose privacy settings for your device" screen, which
       # covers the desktop: in run 48182561185 every click landed on it (class Windows.UI.Core.CoreWindow) and the action
-      # files stopped. It is CloudExperienceHost; the policy keeps it from coming back and its processes are ended.
+      # files stopped. The policy keeps it from coming back, and the process that owns it is ended.
       # windows-11-arm 登入後停在 Windows 11 首次登入的「Choose privacy settings for your device」畫面，蓋住桌面：run
-      # 48182561185 中每次點擊都落在它上面（class Windows.UI.Core.CoreWindow），動作檔因此停止。它是 CloudExperienceHost；
-      # 以原則防止它再出現，並結束它的行程。
+      # 48182561185 中每次點擊都落在它上面（class Windows.UI.Core.CoreWindow），動作檔因此停止。以原則防止它再出現，並結束
+      # 擁有它的行程。
+      # CORRECTED 2026-12-09: this looked for CloudExperienceHost by process name and listed windows by MainWindowTitle.
+      # In run 48219275313 neither found anything, yet one process (pid 5500 in all four replays) still covered the app:
+      # a CoreWindow has no MainWindowTitle, and its owner was not named CloudExperienceHost. The top-level windows are
+      # now enumerated directly (user32), and the owner of any shown, uncloaked CoreWindow outside the shell's own hosts
+      # is ended. Cloaked matters: TextInputHost's CoreWindow is "visible" but cloaked on every Windows 11 desktop.
+      # 更正 2026-12-09：原本依行程名稱找 CloudExperienceHost，並以 MainWindowTitle 列視窗。run 48219275313 中兩者都沒找到
+      # 任何東西，卻仍有一個行程（四次重放都是 pid 5500）蓋住 app：CoreWindow 沒有 MainWindowTitle，擁有者也不叫
+      # CloudExperienceHost。現在直接（以 user32）列舉頂層視窗，凡是顯示中、未被 cloak、且不屬於殼層自身宿主的 CoreWindow，
+      # 就結束其擁有者。cloak 很重要：每個 Windows 11 桌面上 TextInputHost 的 CoreWindow 都是「可見」但被 cloak。
       # The windows are listed before and after, so the log shows what covered the desktop. Written out here and in
       # windows-debug: as a multi-line workflow env value (c2f34c8) it broke compnerd/gha-setup-swift, which re-exports
       # every env value through GITHUB_ENV ("Invalid format", run 48196659953).
@@ -306,22 +315,57 @@ jobs:
       - name: Close the first-sign-in privacy screen / 關閉首次登入的隱私權設定畫面
         shell: pwsh
         run: |
-          function Show-Windows([string]$when) {
-            "-- windows $when / 視窗（$when）"
-            Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "{0,7} {1,-28} {2}" -f $_.Id, $_.ProcessName, $_.MainWindowTitle }
+          Add-Type -TypeDefinition @'
+          using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+          public static class TopWindows {
+            delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+            public static List<object[]> List() {
+              var r = new List<object[]>();
+              EnumWindows((h, l) => {
+                if (!IsWindowVisible(h)) return true;
+                var c = new StringBuilder(256); GetClassName(h, c, 256);
+                var t = new StringBuilder(256); GetWindowText(h, t, 256);
+                uint pid; GetWindowThreadProcessId(h, out pid);
+                int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0) cloaked = 0;   // 14 = DWMWA_CLOAKED
+                r.Add(new object[] { (int)pid, c.ToString(), cloaked != 0, t.ToString() });
+                return true;
+              }, IntPtr.Zero);
+              return r;
+            }
           }
-          function Get-Oobe {
-            Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'CloudExperienceHostBroker.exe', 'UserOOBEBroker.exe' -or ($_.Name -eq 'WWAHost.exe' -and $_.CommandLine -match 'CloudExperienceHost') }
+          '@
+          function Show-Windows([string]$when) {
+            "-- visible top-level windows $when / 可見的頂層視窗（$when）"
+            foreach ($w in [TopWindows]::List()) {
+              $n = (Get-Process -Id $w[0] -ErrorAction SilentlyContinue).ProcessName
+              "{0,7} {1,-26} {2,-34} {3,-7} {4}" -f $w[0], $n, $w[1], $(if ($w[2]) { 'cloaked' } else { 'shown' }), $w[3]
+            }
+          }
+          # The shell's own hosts own CoreWindows on every desktop; they are left alone.
+          # 殼層自身的宿主在每個桌面上都擁有 CoreWindow，不動它們。
+          $shell = 'explorer.exe', 'ShellExperienceHost.exe', 'StartMenuExperienceHost.exe', 'SearchHost.exe', 'TextInputHost.exe'
+          function Get-Cover {
+            foreach ($w in [TopWindows]::List()) {
+              if ($w[1] -ne 'Windows.UI.Core.CoreWindow' -or $w[2]) { continue }
+              $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($w[0])"
+              if ($p.Name -notin $shell) { $p }
+            }
           }
           Show-Windows "before"
           $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
           New-Item -Path $k -Force | Out-Null
           New-ItemProperty -Path $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
-          foreach ($p in Get-Oobe) { "ending / 結束：{0} {1}" -f $p.ProcessId, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
+          foreach ($p in Get-Cover) { "ending / 結束：{0} {1} {2}" -f $p.ProcessId, $p.Name, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
           Start-Sleep -Seconds 3
           Show-Windows "after"
-          $left = Get-Oobe
-          if ($left) { throw "CloudExperienceHost is still running / CloudExperienceHost 仍在執行：$($left.ProcessId -join ', ')" }
+          $left = Get-Cover
+          if ($left) { throw "a shown CoreWindow is still there / 仍有顯示中的 CoreWindow：$(($left | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.Name }) -join ', ')" }
       - name: Test build / 測試建置
         run: |
           export PATH="$PATH:/c/Program Files/LLVM/bin"
@@ -607,22 +651,57 @@ jobs:
       # As in the windows job, whose comment says why it is written out twice. / 與 windows job 相同；為何寫兩份見該處註解。
       - name: Close the first-sign-in privacy screen / 關閉首次登入的隱私權設定畫面
         run: |
-          function Show-Windows([string]$when) {
-            "-- windows $when / 視窗（$when）"
-            Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "{0,7} {1,-28} {2}" -f $_.Id, $_.ProcessName, $_.MainWindowTitle }
+          Add-Type -TypeDefinition @'
+          using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+          public static class TopWindows {
+            delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+            public static List<object[]> List() {
+              var r = new List<object[]>();
+              EnumWindows((h, l) => {
+                if (!IsWindowVisible(h)) return true;
+                var c = new StringBuilder(256); GetClassName(h, c, 256);
+                var t = new StringBuilder(256); GetWindowText(h, t, 256);
+                uint pid; GetWindowThreadProcessId(h, out pid);
+                int cloaked; if (DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0) cloaked = 0;   // 14 = DWMWA_CLOAKED
+                r.Add(new object[] { (int)pid, c.ToString(), cloaked != 0, t.ToString() });
+                return true;
+              }, IntPtr.Zero);
+              return r;
+            }
           }
-          function Get-Oobe {
-            Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'CloudExperienceHostBroker.exe', 'UserOOBEBroker.exe' -or ($_.Name -eq 'WWAHost.exe' -and $_.CommandLine -match 'CloudExperienceHost') }
+          '@
+          function Show-Windows([string]$when) {
+            "-- visible top-level windows $when / 可見的頂層視窗（$when）"
+            foreach ($w in [TopWindows]::List()) {
+              $n = (Get-Process -Id $w[0] -ErrorAction SilentlyContinue).ProcessName
+              "{0,7} {1,-26} {2,-34} {3,-7} {4}" -f $w[0], $n, $w[1], $(if ($w[2]) { 'cloaked' } else { 'shown' }), $w[3]
+            }
+          }
+          # The shell's own hosts own CoreWindows on every desktop; they are left alone.
+          # 殼層自身的宿主在每個桌面上都擁有 CoreWindow，不動它們。
+          $shell = 'explorer.exe', 'ShellExperienceHost.exe', 'StartMenuExperienceHost.exe', 'SearchHost.exe', 'TextInputHost.exe'
+          function Get-Cover {
+            foreach ($w in [TopWindows]::List()) {
+              if ($w[1] -ne 'Windows.UI.Core.CoreWindow' -or $w[2]) { continue }
+              $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($w[0])"
+              if ($p.Name -notin $shell) { $p }
+            }
           }
           Show-Windows "before"
           $k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
           New-Item -Path $k -Force | Out-Null
           New-ItemProperty -Path $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
-          foreach ($p in Get-Oobe) { "ending / 結束：{0} {1}" -f $p.ProcessId, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
+          foreach ($p in Get-Cover) { "ending / 結束：{0} {1} {2}" -f $p.ProcessId, $p.Name, $p.CommandLine; Stop-Process -Id $p.ProcessId -Force }
           Start-Sleep -Seconds 3
           Show-Windows "after"
-          $left = Get-Oobe
-          if ($left) { throw "CloudExperienceHost is still running / CloudExperienceHost 仍在執行：$($left.ProcessId -join ', ')" }
+          $left = Get-Cover
+          if ($left) { throw "a shown CoreWindow is still there / 仍有顯示中的 CoreWindow：$(($left | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.Name }) -join ', ')" }
       - uses: actions/download-artifact@v7
         with:
           name: ui-test-build-windows-${{ matrix.arch }}
