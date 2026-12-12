@@ -6,8 +6,13 @@ counterpart of the macOS `lzfse-ui.swift`.
 
 - UI 原始碼 / UI source: `lzfse-ui-win.swift`
 - 建置腳本 / Build script: `build-win.zsh`
-- 壓縮 codec / Codec: 直接 import 專案根目錄的 `lzfse-cli.swift`（建置時以 `grep -v` 移除結尾 `runCLI()`）
-  imports the project-root `lzfse-cli.swift` as a library (the trailing `runCLI()` is stripped with `grep -v` at build time)
+- 壓縮 codec / Codec: app 本身不含 codec；所有壓縮與解壓縮都交給 zip 內隨附的 `swift_tar.exe`（swift_tar 完整版，含 LZFSE），
+  格式為 Other3（`.tar.lzfse`）、BVX3（`.tar.bvx3`）與 Zstandard（`.tar.zst`）。2026-12-09 起如此（0.2.3 首次發布）；
+  之前 `lzfse-cli.swift` 編入 app，另附 `lzfse.exe`。
+  The app holds no codec: every compression and decompression runs the bundled `swift_tar.exe` (the full swift_tar,
+  with LZFSE), writing Other3 (`.tar.lzfse`), BVX3 (`.tar.bvx3`) or Zstandard (`.tar.zst`). So since 2026-12-09 (first
+  released in 0.2.3); before, `lzfse-cli.swift` was compiled into the app and `lzfse.exe` shipped beside it.
+  詳見 / see `README-UI.md`, "The released app".
 
 ---
 
@@ -99,6 +104,10 @@ CORRECTED 2026-12-09: this was pinned to 2.6.5 (`https://aka.ms/windowsappsdk/2.
 CORRECTED 2026-12-01: this said the zip does not bundle the Swift runtime DLLs. The Swift and VC++ runtime DLLs
 the app imports are in the zip now, and the companion `lzfse.exe` has the Swift runtime linked in.
 
+2026-12-09：zip 不再附 `lzfse.exe`，改附 `swift_tar.exe`；它匯入的 runtime DLL 由 `build-win.zsh` 一併放進 zip。
+2026-12-09: the zip no longer carries `lzfse.exe` but `swift_tar.exe`; `build-win.zsh` puts the runtime DLLs it
+imports into the zip as well.
+
 ---
 
 ## 從 zip 執行 / Run from the zip
@@ -109,8 +118,9 @@ the app imports are in the zip now, and the companion `lzfse.exe` has the Swift 
 ```
 LZFSE_UI_Win/
 ├─ LZFSE_UI_Win.exe                                          # 主程式 / the app
-├─ lzfse.exe                                                 # 隨附 CLI / companion CLI
+├─ swift_tar.exe                                             # 執行所有壓縮與解壓縮 / does all the work
 ├─ AppIcon.ico                                               # 圖示 / icon
+├─ *.dll                                                     # Swift 與 VC++ runtime / the Swift and VC++ runtimes
 └─ swift-winui_CWinAppSDK.bundle/
    ├─ Info.plist
    ├─ Microsoft.Web.WebView2.Core.dll
@@ -168,12 +178,15 @@ Extract and run `LZFSE_UI_Win.exe` inside the folder.
   and its dependencies (needs network)
 
 建置流程 / The script will：
-1. 以 `grep -v '^runCLI()$'` 將 `../lzfse-cli.swift` 當函式庫編入 / strip `runCLI()` and import the codec as a library
+0. 需要環境變數 `SWIFT_TAR=<swift_tar.exe 的路徑>`，指向**含 LZFSE** 的 swift_tar（`zsh swift_tar_full.zsh` 產生的完整版封存
+   解開後即是）；`--help` 裡沒有 `--other3-fast`（公開版）就拒絕。
+   needs `SWIFT_TAR=<path to swift_tar.exe>`, a swift_tar built **with LZFSE** (unpack the full archive that
+   `zsh swift_tar_full.zsh` writes); it refuses one whose `--help` lacks `--other3-fast` (the public build).
+1. 複製 UI 原始碼；自 2026-12-09 起不再編入 `lzfse-cli.swift` / copy the UI source; `lzfse-cli.swift` is no longer compiled in (since 2026-12-09)
 2. `swift build -c release`（log 寫入 `.win-build/build.log`）
-3. 以 `swiftc -O` 將隨附的 `lzfse.exe` CLI 建到 `.win-build/`（2026-12-01 以前經由 `helper_windows/compile.bat`，會改寫追蹤中的 `helper_windows/lzfse.exe`）
-   build the companion `lzfse.exe` CLI into `.win-build/` with `swiftc -O` (until 2026-12-01 via `helper_windows/compile.bat`, which overwrote the tracked `helper_windows/lzfse.exe`)
-4. 以 Windows 內建 bsdtar 打包 exe + 必要執行檔成 `lzfse-ui/release/LZFSE_UI_Win.zip`
-   package everything into `lzfse-ui/release/LZFSE_UI_Win.zip` with the Windows bsdtar
+3. 隨附的 `lzfse.exe` 不再建置（2026-12-09）/ the companion `lzfse.exe` is no longer built (2026-12-09)
+4. 以 Windows 內建 bsdtar 把 exe、`swift_tar.exe` 與兩者匯入的 runtime DLL 打包成 `lzfse-ui/release/LZFSE_UI_Win.zip`
+   package the exe, `swift_tar.exe` and the runtime DLLs both import into `lzfse-ui/release/LZFSE_UI_Win.zip` with the Windows bsdtar
 
 ---
 
@@ -182,11 +195,11 @@ Extract and run `LZFSE_UI_Win.exe` inside the folder.
 | 功能 / Feature | 說明 / Notes |
 | --- | --- |
 | 壓縮 / 解壓縮切換 | Compress / Decompress |
-| 演算法 Other3 / BVX3 | Apple 演算法在 Windows 不提供（無 Compression framework）/ Apple algo unavailable on Windows |
-| Lazy2 / Optimal | 僅 BVX3 編碼時可用 / BVX3 encode only |
-| 並行任務數 n | Parallel tasks |
-| 檔案 / 資料夾壓縮 | 資料夾經 `tar` 打包 / folders via `tar` |
-| lzfseX 壓縮包偵測與解包 | auto-detect & extract lzfseX archives |
+| 格式 Other3 / BVX3 / Zstandard | `.tar.lzfse` / `.tar.bvx3` / `.tar.zst`；不提供 Apple 演算法 / no Apple algorithm |
+| Optimal3 / Optimal Parsing | Other3 的 `--other3-optimal`、BVX3 的 `--bvx3-optimal`；Zstandard 沒有；Lazy2 已移除 / Lazy2 is gone |
+| 並行任務數 n | Parallel tasks（`swift_tar -n`） |
+| 檔案 / 資料夾壓縮 | 兩者都經 `swift_tar -c` 打包成 tar 封存，不用系統 tar / both become tar archives via `swift_tar -c`; no system tar |
+| 解壓縮 / Decompress | 先 `swift_tar --identify`：tar 就 `-x`，否則（舊版單檔 `.lzfse`）`--cat` 成單一檔案 / tar → `-x`; otherwise `--cat` to one file |
 
 > WinUI 的開檔對話框一次只能選「檔案」或「資料夾」其一，故壓縮輸入提供兩顆按鈕。
 > WinUI's open dialog allows files *or* folders (not both) per dialog, hence two input buttons.
@@ -203,33 +216,44 @@ This section records how the Windows build **currently behaves**. It used to be 
 as a dated status list full of "now exposes" and "currently pins" — diffs against a state
 no reader can see. The round bookkeeping has been moved out; see the end of this section.
 
-- `build-win.zsh` 建置 SwiftCrossUI app，接著在 `.win-build/` 產生
-  隨附的 CLI。/ Builds the SwiftCrossUI app, then builds the companion CLI in `.win-build/`.
+- `build-win.zsh` 建置 SwiftCrossUI app，並把 `$SWIFT_TAR` 指向的 swift_tar 完整版複製成 zip 內的 `swift_tar.exe`
+  （2026-12-09 以前是在 `.win-build/` 建置隨附的 `lzfse.exe`）。/ Builds the SwiftCrossUI app and copies the full
+  swift_tar named by `$SWIFT_TAR` into the zip as `swift_tar.exe` (until 2026-12-09 it built a companion `lzfse.exe`
+  in `.win-build/`).
 - SwiftCrossUI 相依項釘在 `https://github.com/raliclo/swift-cross-ui.git` 的 `develop`
   分支。/ The SwiftCrossUI dependency is pinned to the `develop` branch.
 - Windows app icon 由與 macOS 版相同的 `AppIcon.png` 產生：先做出
   `.win-build/AppIcon.ico`，以 `llvm-rc.exe` 編成 `.win-build/AppIcon.res`，再連結進
   exe。若檔案總管仍顯示舊圖示，換一個全新的解壓資料夾或重啟 Explorer 以清除圖示快取。
-- Other3 編碼模式下提供 `Optimal3 Parsing / 標準格式最優解析`，等效命令為
-  `-algo other3 -optimal3`，輸出仍是標準 Apple-compatible LZFSE。
+- Other3 編碼模式下提供 `Optimal3 / 最優解析`，等效命令為 `swift_tar -c --other3-optimal`，輸出仍是標準
+  Apple-compatible LZFSE（包著 tar）。/ In Other3 mode, `Optimal3` runs `swift_tar -c --other3-optimal`; the output
+  is still standard Apple-compatible LZFSE, around a tar.
 - `Reset / 重置` 與 `Compress / Decompress` 位於 `Files / 檔案` 標題列右側。
 - 最終的 `LZFSE_UI_Win.zip` 寫入 `lzfse-ui/release/`，內容為：
 
   ```text
   LZFSE_UI_Win/
   |-- LZFSE_UI_Win.exe
-  |-- lzfse.exe
+  |-- swift_tar.exe
   |-- AppIcon.ico
+  |-- *.dll   (Swift and VC++ runtimes / Swift 與 VC++ runtime)
   `-- swift-winui_CWinAppSDK.bundle/
       |-- Info.plist
       |-- Microsoft.Web.WebView2.Core.dll
       `-- Microsoft.WindowsAppRuntime.Bootstrap.dll
   ```
 
-- UI decompression runs the same binary-safe command shown in **Equivalent Command** instead of using the internal Swift/UI pipe path.
-- The command is executed with the working directory set to the folder containing `LZFSE_UI_Win.exe`, so `.\lzfse.exe` resolves to the packaged CLI in the same folder.
-- This avoids Windows PowerShell corrupting binary tar streams when piping `-so` directly.
-- Before extraction, the UI lists the tar entries. If they start with `../`, the UI automatically adds `--strip-components 1` during extraction. This handles archives such as `../claw-code/...` that Windows bsdtar otherwise rejects with `Path contains '..'`.
+- The app starts `swift_tar.exe` directly with `CreateProcessW` (no console window, no shell, no pipe); its stdout
+  and stderr go to temporary files, so binary output is never re-encoded. **Equivalent Command** shows the very
+  arguments the run uses.
+  app 直接以 `CreateProcessW` 啟動 `swift_tar.exe`（不開主控台、不經 shell、不用管線），stdout 與 stderr 寫到暫存檔，
+  二進位輸出不會被改寫。「等效指令」顯示的就是實際執行的引數。
+- swift_tar is looked for in `%LZFSE_UI_SWIFT_TAR%` (tests), then next to `LZFSE_UI_Win.exe`.
+  swift_tar 依序在 `%LZFSE_UI_SWIFT_TAR%`（測試用）與 `LZFSE_UI_Win.exe` 旁邊尋找。
+- 2026-12-09 以前的解壓縮經由 `cmd /c "lzfse.exe -decode … -so | tar -xf -"`，並在 tar 條目以 `../` 開頭時加上
+  `--strip-components 1`；現在不再用系統 tar，這兩者都已移除。
+  Until 2026-12-09 decompression went through `cmd /c "lzfse.exe -decode … -so | tar -xf -"` and added
+  `--strip-components 1` when the tar entries started with `../`. The system tar is no longer used, and both are gone.
 **量測結果不記在這裡。** `OPTIMIZATION.md` 是每一輪的記錄所在，本檔只說明產出物在哪：
 `helper_windows/run_round.bat` 由 `helper_windows/` 執行，CSV 落在
 `helper_windows/bench_results_csv/`（`encode_summary.csv`、`decode_summary.csv`、
@@ -246,16 +270,16 @@ file only says where the artifacts land. The previous version duplicated R42-Win
 results while itself pointing at `OPTIMIZATION.md` for them, and had already drifted —
 two of the five CSVs became `.csv2` and this list still called them `.csv`.
 
-Equivalent decode command pattern:
+Equivalent commands, as the app shows them / app 顯示的等效指令：
 
 ```powershell
-cmd /d /c ".\lzfse.exe -decode -i ""C:/path/input.lzfse"" -n 8 -so | tar -xf - -C ""C:/path/output-folder"""
-```
-
-Manual command for archives whose entries start with `../`:
-
-```powershell
-cmd /d /c ".\lzfse.exe -decode -i ""C:/path/input.lzfse"" -n 8 -so | tar -xf - --strip-components 1 -C ""C:/path/output-folder"""
+# compress (Other3; BVX3 is --bvx3-fast, Zstandard --zstd) / 壓縮
+.\swift_tar.exe -c --other3-fast -n 8 -f C:/path/input.tar.lzfse -C C:/path input
+# decompress a tar archive / 解開 tar 封存
+.\swift_tar.exe -x -n 8 -f C:/path/input.tar.lzfse -C C:/path/output-folder
+# an older UI's single-file .lzfse: through cmd.exe, whose redirection keeps bytes as they are
+# 舊版 UI 的單檔 .lzfse：經由 cmd.exe，它的重導向不改寫位元組
+cmd /d /c ".\swift_tar.exe --cat -n 8 -f C:/path/input.lzfse > ""C:/path/output-folder/input"""
 ```
 
 兩則關於 `helper_windows/` 的約定，記在此處是因為 Windows 的東西都聚在這一頁，但它們

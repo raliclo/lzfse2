@@ -67,9 +67,16 @@ zsh publish.zsh --github 0.2.0   # VERSION 須為 0.2.0，且須有 release-note
 （`linux-x86_64-musl`）；一般 `swiftc lzfse-cli.swift` 建置回報 `lzfse dev (unreleased) <os>-<arch>`，在 Linux 上以
 `-glibc` 或 `-musl` 結尾。
 
+## 圖形介面（隨 release 出貨）
+
+release 裡的 `lzfse-ui-*` 套件是 SwiftCrossUI app（`lzfse-ui/lzfse-ui-win.swift`），macOS 與 Linux 由
+`lzfse-ui/build-cross.zsh`、Windows 由 `lzfse-ui/build-win.zsh` 建置。自 0.2.3 起它的所有工作都交給隨附在旁的
+swift_tar 完整版，寫出 Other3 `.tar.lzfse`、BVX3 `.tar.bvx3` 或 Zstandard `.tar.zst`。兩支建置腳本都需要
+`SWIFT_TAR=<含 LZFSE 的 swift_tar>`；詳見 `lzfse-ui/README-UI.md` 與 `lzfse-ui/BUILD-INSTRUCTIONS.md`。下面兩節是較舊的各平台說明。
+
 ## macOS 圖形介面（LZFSE_UI）
 
-macOS 版 UI 使用 SwiftUI，位於 `lzfse-ui/lzfse-ui.swift`，與 CLI 共用同一份 `lzfse-cli.swift` codec。
+macOS SwiftUI app 僅供開發，不隨 release 出貨。macOS 版 UI 使用 SwiftUI，位於 `lzfse-ui/lzfse-ui.swift`，與 CLI 共用同一份 `lzfse-cli.swift` codec。
 
 **建置：**
 
@@ -95,22 +102,22 @@ macOS UI 目前提供 Apple / Other3 / BVX3，並支援：
 
 ## Windows 圖形介面（LZFSE_UI_Win）
 
-以 SwiftCrossUI（WinUIBackend）打造的 Windows 圖形前端，對應 macOS 的 `lzfse-ui/lzfse-ui.swift`。它連結同一份 codec，並隨附 `lzfse.exe`。
+以 SwiftCrossUI（WinUIBackend）打造的 Windows 圖形前端，對應 macOS 的 `lzfse-ui/lzfse-ui.swift`。自 2026-12-09 起它不含 codec，改隨附 `swift_tar.exe`（swift_tar 完整版）而非 `lzfse.exe`；`build-win.zsh` 需要 `SWIFT_TAR=<路徑>`。
 
 **建置**（需 Git for Windows、Swift for Windows 6.3.2、VS Build Tools + Windows SDK）：
 
 ```sh
 cd lzfse-ui
-./build-win.zsh            # 或在檔案總管按兩下 build-win.bat
-# → lzfse-ui/release/LZFSE_UI_Win.zip （GUI app + 隨附 lzfse.exe）
+SWIFT_TAR=/path/to/swift_tar.exe ./build-win.zsh    # 或在檔案總管按兩下 build-win.bat
+# → lzfse-ui/release/LZFSE_UI_Win.zip （GUI app + 隨附 swift_tar.exe）
 ```
 
 目前 Windows UI/build 的重點：
 
-- `build-win.zsh` 會先建置 SwiftCrossUI app，再將最新的 `lzfse.exe` 編譯到 `lzfse-ui/.win-build/`，並打包進 `LZFSE_UI_Win.zip`。
+- `build-win.zsh` 建置 SwiftCrossUI app，連同 `$SWIFT_TAR`（成為 `swift_tar.exe`）與兩者匯入的 runtime DLL 打包進 `LZFSE_UI_Win.zip`。2026-12-09 以前是改為編譯 `lzfse.exe`。
 - SwiftCrossUI dependency 目前使用 `https://github.com/raliclo/swift-cross-ui.git` 的 `develop` branch，以取得新的 folder selection API。
 - Windows 版資料夾選擇已改用 SwiftCrossUI `chooseFile(... allowSelectingFiles: false, allowSelectingDirectories: true)`，由 WinUIBackend 的 `FolderPicker` 處理；不再使用自製 `SHBrowseForFolderW` helper。
-- UI 提供 `Optimal3 / 最優解析`（`-algo other3 -optimal3`）、BVX3 Lazy2 / Optimal、Equivalent Command、封裝的 `.\lzfse.exe` 解包命令。
+- UI 提供 Other3（`Optimal3`：`swift_tar -c --other3-optimal`）、BVX3（`Optimal`：`--bvx3-optimal`）與 Zstandard（`--zstd`），以及顯示實際執行之 `.\swift_tar.exe` 引數的 Equivalent Command。Lazy2 已移除（swift_tar 沒有此旗標）。
 - `Reset / 重置` 與 Compress / Decompress 按鈕已移到 `Files / 檔案` 標題列右側，以降低視窗高度需求。
 - 按下 Compress / Decompress 後，Status 會立即顯示進行中狀態。
 - Windows exe/taskbar/File Explorer icon 使用與 macOS 相同的 `AppIcon.png` 來源。

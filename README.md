@@ -70,9 +70,17 @@ A release's `lzfse -version` reports `lzfse <version> (<git describe> / <commit>
 arch on Linux (`linux-x86_64-musl`); a plain `swiftc lzfse-cli.swift` build reports `lzfse dev (unreleased) <os>-<arch>`,
 on Linux ending in `-glibc` or `-musl`.
 
+## Graphical Interface (released) / 圖形介面（隨 release 出貨）
+
+The `lzfse-ui-*` packages in a release are the SwiftCrossUI app (`lzfse-ui/lzfse-ui-win.swift`), built by
+`lzfse-ui/build-cross.zsh` on macOS and Linux and by `lzfse-ui/build-win.zsh` on Windows. From 0.2.3 it does all its
+work through the full swift_tar shipped beside it, and writes Other3 `.tar.lzfse`, BVX3 `.tar.bvx3` or Zstandard
+`.tar.zst`. Both build scripts need `SWIFT_TAR=<a swift_tar built with LZFSE>`; see `lzfse-ui/README-UI.md` and
+`lzfse-ui/BUILD-INSTRUCTIONS.md`. The two sections below describe the older per-platform write-ups.
+
 ## macOS Graphical Interface (LZFSE_UI)
 
-The macOS version of the UI uses SwiftUI, located at `lzfse-ui/lzfse-ui.swift`, and shares the same `lzfse-cli.swift` codec with the CLI.
+The macOS SwiftUI app is a development build and is not released. The macOS version of the UI uses SwiftUI, located at `lzfse-ui/lzfse-ui.swift`, and shares the same `lzfse-cli.swift` codec with the CLI.
 
 **Construction:**
 
@@ -98,22 +106,22 @@ macOS UI currently supports Apple / Other3 / BVX3 and supports:
 
 ## Windows Graphical Interface (LZFSE_UI_Win)
 
-A Windows graphical frontend built with SwiftCrossUI (WinUIBackend) that corresponds to macOS's `lzfse-ui/lzfse-ui.swift`. It links the same codec and includes `lzfse.exe`.
+A Windows graphical frontend built with SwiftCrossUI (WinUIBackend) that corresponds to macOS's `lzfse-ui/lzfse-ui.swift`. Since 2026-12-09 it holds no codec and ships `swift_tar.exe` (the full swift_tar) instead of `lzfse.exe`; `build-win.zsh` needs `SWIFT_TAR=<path>`.
 
 **Installation** (requires Git for Windows, Swift for Windows 6.3.2, VS Build Tools + Windows SDK):
 
 ```sh
 cd lzfse-ui
-./build-win.zsh            # 或在檔案總管按兩下 build-win.bat
-# → lzfse-ui/release/LZFSE_UI_Win.zip （GUI app + 隨附 lzfse.exe）
+SWIFT_TAR=/path/to/swift_tar.exe ./build-win.zsh    # 或在檔案總管按兩下 build-win.bat
+# → lzfse-ui/release/LZFSE_UI_Win.zip （GUI app + 隨附 swift_tar.exe）
 ```
 
 The current focus of Windows UI/build:
 
-- `build-win.zsh` will first build the SwiftCrossUI app, then compile the latest `lzfse.exe` into `lzfse-ui/.win-build/` and package it into `LZFSE_UI_Win.zip`.
+- `build-win.zsh` builds the SwiftCrossUI app and packages it with `$SWIFT_TAR` (as `swift_tar.exe`) and the runtime DLLs both import into `LZFSE_UI_Win.zip`. Until 2026-12-09 it compiled `lzfse.exe` instead.
 - SwiftCrossUI dependency currently uses the `develop` branch with `https://github.com/raliclo/swift-cross-ui.git` to obtain the new folder selection API.
 - The folder selection for the Windows version has been changed to SwiftCrossUI `chooseFile(... allowSelectingFiles: false, allowSelectingDirectories: true)`, which is handled by `FolderPicker` from WinUIBackend; the custom `SHBrowseForFolderW` helper is no longer used.
-- The UI provides `Optimal3 / Optimal parsing` ( `-algo other3 -optimal3`), BVX3 Lazy2 / Optimal, Equivalent Command, and packaged `.\lzfse.exe` unpacking commands.
+- The UI provides Other3 (`Optimal3`: `swift_tar -c --other3-optimal`), BVX3 (`Optimal`: `--bvx3-optimal`) and Zstandard (`--zstd`), and an Equivalent Command showing the `.\swift_tar.exe` arguments it runs. Lazy2 is gone (swift_tar has no such flag).
 - The `Reset / Reset` and Compress / Decompress buttons have been moved to the right side of the `Files / Files` title bar to reduce the height requirement of the window.
 - After pressing Compress / Decompress, the Status will immediately display the status of the process in progress.
 - Windows exe/taskbar/File Explorer icon uses the same `AppIcon.png` source as macOS.

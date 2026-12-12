@@ -1,5 +1,45 @@
 # LZFSE UI
 
+## The released app / 隨 release 出貨的 app
+
+The `lzfse-ui-*` packages in a release are **not** the app this page describes below. They are the SwiftCrossUI
+app, one source (`lzfse-ui-win.swift`) built by `build-cross.zsh` on macOS and Linux and by `build-win.zsh` on
+Windows. From 0.2.3 that app holds no codec: every compression and decompression runs the **full swift_tar**
+(built with LZFSE) shipped beside its executable (`LZFSE_UI.app/Contents/MacOS/swift_tar`, `swift_tar` in the Linux
+package, `swift_tar.exe` in the Windows zip).
+
+release 裡的 `lzfse-ui-*` 套件**不是**本頁下方描述的 app，而是 SwiftCrossUI app：同一份原始碼（`lzfse-ui-win.swift`），
+macOS 與 Linux 由 `build-cross.zsh`、Windows 由 `build-win.zsh` 建置。自 0.2.3 起它不含 codec，所有壓縮與解壓縮都交給
+放在執行檔旁邊的 **swift_tar 完整版**（含 LZFSE）執行。
+
+| Format / 格式 | Output / 輸出 | swift_tar command / 指令 | Who can open it / 誰能打開 |
+| --- | --- | --- | --- |
+| Other3 | `.tar.lzfse` | `swift_tar -c --other3-fast` (Optimal3: `--other3-optimal`) | `lzfse -decode -algo other3` then any tar (checked by `verify_archive.zsh`) / `lzfse` 解壓後任何 tar（`verify_archive.zsh` 有檢查） |
+| BVX3 | `.tar.bvx3` | `swift_tar -c --bvx3-fast` (Optimal Parsing: `--bvx3-optimal`) | only this app and the full swift_tar / 僅本 app 與 swift_tar 完整版 |
+| Zstandard | `.tar.zst` | `swift_tar -c --zstd` | any zstd plus tar / 任何 zstd 加 tar |
+
+- A file and a folder are compressed the same way: `swift_tar -c <flag> -n <n> -f <output> -C <parent> <name>`.
+  檔案與資料夾相同：在上層目錄裡以名稱打包。
+- Decompressing asks `swift_tar --identify` first. A tar is extracted with `swift_tar -x -f <input> -C <folder>`;
+  anything else (an older UI's single-file `.lzfse`) is written as one file with `swift_tar --cat`.
+  解壓縮先問 `swift_tar --identify`：是 tar 就 `-x` 解開，不是（舊版 UI 的單檔 `.lzfse`）就以 `--cat` 寫成一個檔案。
+- The Apple algorithm and Lazy2 are not offered: swift_tar has no such flags. The app needs no system `tar`.
+  不提供 Apple 演算法與 Lazy2（swift_tar 沒有對應旗標）。app 不需要系統的 `tar`。
+- CI (`.github/workflows/ui.yml`) drives a test build of it with the action files in `actions/` on macOS, Linux
+  and Windows (x86_64 and arm64), and opens every file it writes with swift_tar (`test_ui.zsh`).
+  CI 以 `actions/` 的動作檔在 macOS、Linux、Windows（x86_64 與 arm64）操作它的測試建置，並以 swift_tar 打開它寫出的每個檔案。
+
+Windows runtime requirements: `README-UI-Win.md`. Building it: `BUILD-INSTRUCTIONS.md`.
+Windows 執行需求見 `README-UI-Win.md`，建置見 `BUILD-INSTRUCTIONS.md`。
+
+---
+
+## The macOS SwiftUI app (development build, not released) / macOS SwiftUI app（開發用，不隨 release 出貨）
+
+Everything below describes `lzfse-ui.swift`, built by `build-ui.zsh`. It still compiles `lzfse-cli.swift` in and
+keeps the Apple algorithm and Lazy2; it does not use swift_tar.
+以下描述 `lzfse-ui.swift`（`build-ui.zsh` 建置）。它仍把 `lzfse-cli.swift` 編入，保留 Apple 演算法與 Lazy2，不使用 swift_tar。
+
 A macOS SwiftUI app providing a graphical interface for the LZFSE compression engine.  
 Mirrors the behaviour of `lzfseX` and `extract()` from `lz4bench.zsh` (both
 functions used to live in `zshrc.zsh` and were moved to the project-root

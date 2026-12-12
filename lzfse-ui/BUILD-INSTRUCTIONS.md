@@ -1,10 +1,16 @@
 # Building LZFSE UI
 
-The single build guide for the LZFSE graphical front end. Three procedures are
-documented, in order of how much they ask of you:
+The single build guide for the LZFSE graphical front end.
 
-1. [Build script (macOS)](#1-build-script-macos) — `./build-ui.zsh`, the simplest path
-2. [Xcode (macOS)](#2-xcode-macos) — for debugging, profiling and distribution builds
+**The released app** (the `lzfse-ui-*` packages) is the SwiftCrossUI app, `lzfse-ui-win.swift`; see
+[0. The released app](#0-the-released-app-swiftcrossui). Procedures 1 and 2 build the older macOS SwiftUI app,
+`lzfse-ui.swift`, which is a development build and is not released.
+**隨 release 出貨的 app**（`lzfse-ui-*` 套件）是 SwiftCrossUI app `lzfse-ui-win.swift`，見第 0 節。第 1、2 節建置的是較舊的
+macOS SwiftUI app `lzfse-ui.swift`，僅供開發，不隨 release 出貨。
+
+0. [The released app (SwiftCrossUI)](#0-the-released-app-swiftcrossui) — `build-cross.zsh` (macOS, Linux), `build-win.zsh` (Windows)
+1. [Build script (macOS)](#1-build-script-macos) — `./build-ui.zsh`, the SwiftUI app
+2. [Xcode (macOS)](#2-xcode-macos) — for debugging, profiling and distribution builds of the SwiftUI app
 3. [Windows](#3-windows) — see `README-UI-Win.md`
 
 For what the app does and how to use it, see `README-UI.md`. For the interface
@@ -16,12 +22,15 @@ design, see `UI-DESIGN.md`.
 
 ```
 lzfse2/
-├── lzfse-cli.swift          ← shared engine (must be included in every build)
+├── lzfse-cli.swift          ← engine of the SwiftUI app (build-ui.zsh, Xcode); not in the released app
+├── swift_tar_full.zsh       ← builds the full swift_tar (with LZFSE) that the released app ships and runs
 └── lzfse-ui/
-    ├── lzfse-ui.swift       ← macOS SwiftUI app: @main, ContentView, view model
-    ├── lzfse-ui-win.swift   ← Windows SwiftCrossUI app
-    ├── build-ui.zsh         ← macOS build script
-    ├── build-win.zsh        ← Windows build script
+    ├── lzfse-ui.swift       ← macOS SwiftUI app (development only): @main, ContentView, view model
+    ├── lzfse-ui-win.swift   ← the released SwiftCrossUI app (Windows, macOS, Linux)
+    ├── build-cross.zsh      ← its macOS / Linux build script
+    ├── build-win.zsh        ← its Windows build script
+    ├── test_ui.zsh, actions/ ← drives a test build with action files and checks what it writes
+    ├── build-ui.zsh         ← the SwiftUI app's build script
     ├── AppIcon.png          ← source icon image
     ├── AppIcon.icns         ← generated macOS bundle icon
     └── Info.plist           ← app bundle metadata
@@ -51,10 +60,13 @@ per module — a slot already taken by the UI's `@main`. Compile the file as it
 sits on disk next to `lzfse-ui.swift` and the build fails with
 `expressions are not allowed at the top level`.
 
-Both build scripts remove that one line before compiling:
+`build-ui.zsh` removes that one line before compiling:
 
-- `build-ui.zsh:62` — `grep -v "^runCLI()$" "${PROJECT_ROOT}/lzfse-cli.swift" > "$TEMP_CLI"`
-- `build-win.zsh:98` — `grep -v '^runCLI()$' "${PROJECT_ROOT}/lzfse-cli.swift" > "${TARGET_DIR}/lzfse-cli.swift"`
+- `build-ui.zsh:82` — `grep -v "^runCLI()$" "${PROJECT_ROOT}/lzfse-cli.swift" > "$TEMP_CLI"`
+
+`build-win.zsh` did the same until 2026-12-09. The released app no longer compiles `lzfse-cli.swift` in, so
+neither `build-win.zsh` nor `build-cross.zsh` touches it.
+`build-win.zsh` 在 2026-12-09 以前也這麼做；出貨的 app 已不再編入 `lzfse-cli.swift`，`build-win.zsh` 與 `build-cross.zsh` 都不碰它。
 
 > **Warning — the strip is a literal, anchored line match.**
 > `grep -v '^runCLI()$'` deletes the line only when it reads exactly `runCLI()`,
@@ -76,6 +88,49 @@ work:
 swiftc -O lzfse-cli.swift -o lzfse
 ./lzfse -h
 ```
+
+---
+
+## 0. The released app (SwiftCrossUI)
+
+The app runs swift_tar for all its work, so both build scripts need `SWIFT_TAR=<path>`: a swift_tar built **with
+LZFSE**. They refuse one whose `--help` lacks `--other3-fast` (the public build), because an app shipping it would
+fail on its default format. `swift_tar_full.zsh` builds one from the `swift_tar` submodule:
+app 的所有工作都交給 swift_tar，所以兩支建置腳本都需要 `SWIFT_TAR=<路徑>`，指向**含 LZFSE** 的 swift_tar；`--help` 沒有
+`--other3-fast`（公開版）就拒絕，因為附上它的 app 用預設格式就會失敗。`swift_tar_full.zsh` 由 `swift_tar` 子模組建出一份：
+
+```zsh
+# from the repository root / 在 repo 根目錄
+zsh swift_tar_full.zsh                 # Linux: zsh swift_tar_full.zsh --musl
+zstd -dc release/swift_tar-full/swift_tar-*-full.tar.zst | tar -xf - -C release/swift_tar-full
+export SWIFT_TAR=$(print -r -- release/swift_tar-full/swift_tar-*-full/swift_tar(:A))   # swift_tar.exe on Windows
+
+zsh lzfse-ui/build-cross.zsh           # macOS / Linux: package into lzfse-ui/release/
+zsh lzfse-ui/build-win.zsh             # Windows: LZFSE_UI_Win.zip in lzfse-ui/release/
+```
+
+The package carries that swift_tar beside the executable (`LZFSE_UI.app/Contents/MacOS/swift_tar`, signed on its
+own; `swift_tar.exe` with its runtime DLLs in the Windows zip).
+套件把那份 swift_tar 放在執行檔旁邊（macOS 為 `LZFSE_UI.app/Contents/MacOS/swift_tar`，單獨簽章；Windows zip 內為
+`swift_tar.exe` 及其 runtime DLL）。
+
+**Testing it / 測試**: a test build (`--test`, compiled with `SCUI_DEBUG=1`) can be driven by the action files in
+`actions/`; a release build cannot. `test_ui.zsh` replays them and opens every file the app writes with swift_tar.
+The third argument is an lzfse CLI, used only to make an older UI's single-file `.lzfse`, which the app must still open:
+測試建置（`--test`，以 `SCUI_DEBUG=1` 編譯）才能以 `actions/` 的動作檔操作，出貨建置不行。`test_ui.zsh` 重放動作檔，並以
+swift_tar 打開 app 寫出的每個檔案。第三個引數是 lzfse CLI，只用來做出舊版 UI 的單檔 `.lzfse`：
+
+```zsh
+zsh lzfse-ui/build-cross.zsh --test    # ends with "test build / 測試建置：<executable>"
+swiftc -O lzfse-cli.swift -o release/lzfse
+zsh lzfse-ui/test_ui.zsh <executable> "$SWIFT_TAR" release/lzfse
+# Windows: build-win.zsh --test; the executable is lzfse-ui/.win-build-test/dist/LZFSE_UI_Win/LZFSE_UI_Win.exe
+```
+
+The clicks are real: run it on a screen nobody is using. CI (`.github/workflows/ui.yml`) runs it on macOS, Linux
+and Windows (x86_64 and arm64) with the full swift_tar from `.github/workflows/swift_tar_full.yml`.
+點擊是真的，請在沒有人使用的螢幕上執行。CI（`.github/workflows/ui.yml`）以 `.github/workflows/swift_tar_full.yml` 建出的
+swift_tar 完整版，在 macOS、Linux、Windows（x86_64 與 arm64）上執行它。
 
 ---
 
@@ -259,8 +314,9 @@ cd lzfse-ui
 ./build-win.zsh
 ```
 
-It shares the same engine and the same `runCLI()` strip (`build-win.zsh:98`),
-but its toolchain and runtime requirements are entirely its own — a Swift for
+It needs `SWIFT_TAR` (see section 0) and no longer compiles `lzfse-cli.swift` in
+(it did, with the same `runCLI()` strip, until 2026-12-09). Its toolchain and
+runtime requirements are entirely its own — a Swift for
 Windows toolchain, Visual Studio Build Tools with the C++ workload and a Windows
 SDK, and at runtime the **Windows App Runtime 2.7 including the DDLM package**,
 without which the app does not start (CORRECTED 2026-12-01: this said 1.5, which
