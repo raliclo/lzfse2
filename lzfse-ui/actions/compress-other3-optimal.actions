@@ -1,0 +1,10 @@
+action,x,y,origin,button,key,micros,note,platform
+# Other3 (the default) with Optimal3 on, then compress. test_ui.zsh compares the output byte for byte with
+# swift_tar -c --other3-optimal, which shows the toggle reached swift_tar.
+# 預設的 Other3 加上 Optimal3，然後壓縮。test_ui.zsh 把輸出與 swift_tar -c --other3-optimal 逐位元組比對，證明開關確實傳到
+# swift_tar。
+sleep,,,,,,3000000,the first layout settles (see compress-other3.actions),macos|windows|gtk
+taplabel,,,,,Optimal3 / 最優解析,,turn on Optimal3,macos|windows|gtk
+sleep,,,,,,500000,,macos|windows|gtk
+taplabel,,,,,Compress / 壓縮,,press Compress,macos|windows|gtk
+sleep,,,,,,3000000,let it finish,macos|windows|gtk

@@ -111,8 +111,25 @@ opens_to() {
   if diff -r "$work/$member" "$out/$member" >/dev/null; then ok "$name"; else bad "$name: opens to something else / 解開後內容不同"; fi
 }
 
+# same_bytes <name> <UI archive> <swift_tar flag>: the UI's archive of in.txt is byte for byte what swift_tar -c <flag>
+# writes. swift_tar --identify says "lzfse → tar" for other3 and bvx3 alike, so this is what shows the algorithm and
+# its toggle reached swift_tar.
+# same_bytes <名稱> <UI 封存> <swift_tar 旗標>：UI 對 in.txt 寫出的封存與 swift_tar -c <旗標> 寫出的逐位元組相同。
+# swift_tar --identify 對 other3 與 bvx3 都回報「lzfse → tar」，所以要靠這一項證明演算法與開關確實傳到 swift_tar。
+same_bytes() {
+  local name=$1 archive=$2 flag=$3 ref=$2.ref
+  [[ -s $archive ]] || { bad "$name: no output file / 沒有輸出檔"; return; }
+  "$st" -c "$flag" -f "$(native "$ref")" -C "$(native "$work")" in.txt </dev/null || { bad "$name: swift_tar -c $flag failed / 失敗"; return; }
+  if cmp -s "$ref" "$archive"; then ok "$name"; else bad "$name: differs from swift_tar -c $flag / 與 swift_tar 輸出不同"; fi
+}
+
 replay compress-other3 compress-other3.actions --input "$(native "$work/in.txt")" --output "$(native "$work/a.tar.lzfse")"
 opens_to "compress a file (other3) / 壓縮單檔（other3）" "$work/a.tar.lzfse" lzfse in.txt
+same_bytes "other3 equals swift_tar --other3-fast / 與 swift_tar 輸出相同" "$work/a.tar.lzfse" --other3-fast
+
+replay compress-other3-optimal compress-other3-optimal.actions --input "$(native "$work/in.txt")" --output "$(native "$work/e.tar.lzfse")"
+opens_to "compress a file (other3 + Optimal3) / 壓縮單檔（other3 + Optimal3）" "$work/e.tar.lzfse" lzfse in.txt
+same_bytes "other3 + Optimal3 equals swift_tar --other3-optimal / 與 swift_tar 輸出相同" "$work/e.tar.lzfse" --other3-optimal
 
 replay compress-bvx3 compress-bvx3-optimal.actions --input "$(native "$work/in.txt")" --output "$(native "$work/b.tar.bvx3")"
 opens_to "compress a file (bvx3 -optimal) / 壓縮單檔（bvx3 -optimal）" "$work/b.tar.bvx3" lzfse in.txt
@@ -122,6 +139,10 @@ opens_to "compress a file (bvx3 -optimal) / 壓縮單檔（bvx3 -optimal）" "$w
 if cmp -s "$work/st.tar.bvx3" "$work/b.tar.bvx3"; then ok "bvx3 -optimal equals swift_tar's output / 與 swift_tar 輸出相同"
 else bad "bvx3 -optimal differs from swift_tar's output / 與 swift_tar 輸出不同"; fi
 
+replay compress-bvx3-fast compress-bvx3.actions --input "$(native "$work/in.txt")" --output "$(native "$work/f.tar.bvx3")"
+opens_to "compress a file (bvx3) / 壓縮單檔（bvx3）" "$work/f.tar.bvx3" lzfse in.txt
+same_bytes "bvx3 equals swift_tar --bvx3-fast / 與 swift_tar 輸出相同" "$work/f.tar.bvx3" --bvx3-fast
+
 replay compress-zstd compress-zstd.actions --input "$(native "$work/in.txt")" --output "$(native "$work/c.tar.zst")"
 opens_to "compress a file (zstd) / 壓縮單檔（zstd）" "$work/c.tar.zst" zstd in.txt
 
@@ -130,13 +151,14 @@ if [[ -s $work/a.tar.lzfse ]]; then
   if cmp -s "$work/outfile/in.txt" "$work/in.txt"; then ok "decompress a file / 解壓縮單檔"
   else bad "decompress a file: no in.txt equal to the input / 沒有與輸入相同的 in.txt"; fi
 fi
-# The other two codecs the app writes, opened by the app itself: what it detects must reach swift_tar -x too.
-# app 寫出的另外兩種編碼，再由 app 自己打開：它的判定也要讓 swift_tar -x 接手。
-for sfx in bvx3 zst; do
-  [[ $sfx == bvx3 ]] && src=b.tar.bvx3 || src=c.tar.zst
+# Every other archive the app wrote above, opened by the app itself: what it detects must reach swift_tar -x too.
+# 上面 app 寫出的其餘每一份封存，再由 app 自己打開：它的判定也要讓 swift_tar -x 接手。
+#   b.tar.bvx3 bvx3 -optimal, c.tar.zst zstd, e.tar.lzfse other3 + Optimal3, f.tar.bvx3 bvx3
+for src in b.tar.bvx3 c.tar.zst e.tar.lzfse f.tar.bvx3; do
+  tag=${src%%.*}
   [[ -s $work/$src ]] || { bad "decompress $src: no such archive / 沒有 $src"; continue; }
-  replay decompress-$sfx decompress.actions --decompress --input "$(native "$work/$src")" --output "$(native "$work/out$sfx")"
-  if cmp -s "$work/out$sfx/in.txt" "$work/in.txt"; then ok "decompress $src / 解壓縮 $src"
+  replay decompress-$tag decompress.actions --decompress --input "$(native "$work/$src")" --output "$(native "$work/out$tag")"
+  if cmp -s "$work/out$tag/in.txt" "$work/in.txt"; then ok "decompress $src / 解壓縮 $src"
   else bad "decompress $src: no in.txt equal to the input / 沒有與輸入相同的 in.txt"; fi
 done
 

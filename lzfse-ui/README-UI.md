@@ -26,8 +26,12 @@ macOS 與 Linux 由 `build-cross.zsh`、Windows 由 `build-win.zsh` 建置。自
 - The Apple algorithm and Lazy2 are not offered: swift_tar has no such flags. The app needs no system `tar`.
   不提供 Apple 演算法與 Lazy2（swift_tar 沒有對應旗標）。app 不需要系統的 `tar`。
 - CI (`.github/workflows/ui.yml`) drives a test build of it with the action files in `actions/` on macOS, Linux
-  and Windows (x86_64 and arm64), and opens every file it writes with swift_tar (`test_ui.zsh`).
+  and Windows (x86_64 and arm64), and opens every file it writes with swift_tar (`test_ui.zsh`). Every flag in the
+  table is pressed: each Other3 and BVX3 output must equal `swift_tar -c <flag>` byte for byte, and the app then
+  decompresses each archive it wrote, plus an older UI's single-file `.lzfse` and a folder.
   CI 以 `actions/` 的動作檔在 macOS、Linux、Windows（x86_64 與 arm64）操作它的測試建置，並以 swift_tar 打開它寫出的每個檔案。
+  表中每個旗標都會按到：Other3 與 BVX3 的每份輸出都必須與 `swift_tar -c <旗標>` 逐位元組相同，之後 app 再解壓縮自己寫出的
+  每一份封存，以及舊版 UI 的單檔 `.lzfse` 與一個資料夾。
 
 Windows runtime requirements: `README-UI-Win.md`. Building it: `BUILD-INSTRUCTIONS.md`.
 Windows 執行需求見 `README-UI-Win.md`，建置見 `BUILD-INSTRUCTIONS.md`。
