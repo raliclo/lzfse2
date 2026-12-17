@@ -43,6 +43,9 @@ lzfse-ui/.win-build-test/
 lzfse-ui/.cross-build/
 lzfse-ui/.cross-build-test/
 lzfse-ui/release/
+# swift-cross-ui 的 -actionfile 把重放紀錄寫在目前目錄；test_ui.zsh 從哪裡執行，它就落在哪裡。
+# swift-cross-ui's -actionfile writes its replay log to the current directory, wherever test_ui.zsh is run from.
+actionfile-replay.log
 helper_windows/.build/
 helper_windows/decoded/
 helper_windows/release/
